@@ -10,19 +10,21 @@ portwatch-verify-lqiovcsmvs7f
 Type your own license plate in GTA VI, on any of the game's plate styles, right in the mod shop.</p>
 
 <p align="center">
-  <a href="../../releases"><b>Download the beta</b></a> ·
+  <a href="https://github.com/UnimpressivelyRural/dmvi/releases"><b>Download the beta</b></a> ·
   <a href="#step-2-install-dmvi">Install</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
-  <a href="../../issues/new/choose">Report a bug</a>
+  <a href="https://github.com/UnimpressivelyRural/dmvi/issues/new/choose">Report a bug</a>
 </p>
+
+**Download:** [https://github.com/UnimpressivelyRural/dmvi/releases](https://github.com/UnimpressivelyRural/dmvi/releases)
 
 <p align="center"><img src="docs/typing.gif" alt="Typing BAD IDEA on the DMVI screen, then trying it on six plates" width="100%"></p>
 
 <p align="center"><sub>DMVI's own screen, recorded outside the game with sample plates. In the game you see the game's plates.</sub></p>
 
 > [!NOTE]
-> **This is a beta.** It works on the PC it was made on, and now it needs other people's. If something breaks, [tell us](../../issues/new/choose).
+> **This is a beta.** It works on the PC it was made on, and now it needs other people's. If something breaks, [tell us](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose).
 
 ## Features
 
@@ -58,7 +60,7 @@ This is for single-player, offline play.
 ## Step 2: Install DMVI
 
 1. Close the game.
-2. Download `DMVI-<version>.zip` from [Releases](../../releases) and extract it.
+2. Download `DMVI-<version>.zip` from [Releases](https://github.com/UnimpressivelyRural/dmvi/releases) and extract it.
 3. Copy `dmvi.asi` into the `plugins` folder.
 4. Copy `dmvi.luau` into the `scripts` folder.
 
@@ -100,11 +102,11 @@ This is for single-player, offline play.
 | "dmvi.asi is an older version", or "dmvi.luau is" | The two files are from different downloads. Replace both, then restart the game. |
 | "The shop didn't sell that plate" | Check that you have enough money. If you do, report it with the name of the plate. |
 | Letters are off-centre, or the big plate stays blank | Remove other plate mods. Check that the game is build 1.0.2.1. |
-| The game closes | [Report it](../../issues/new/choose) with the logs **before you start the game again**. The log starts over each time. |
+| The game closes | [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) with the logs **before you start the game again**. The log starts over each time. |
 
 ## Reporting a bug
 
-[Open an issue](../../issues/new/choose) and attach:
+[Open an issue](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) and attach:
 
 * `dmvi-log.txt`, from the `plugins` folder
 * `vise.log`, from next to the program that runs the game
