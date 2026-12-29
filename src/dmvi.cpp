@@ -3,7 +3,8 @@
 // Knows when the plate style page is open, opens the keyboard on Y / Triangle,
 // keeps the shop from seeing the buttons while you type, writes the plate, has plates
 // with an odd number of letters drawn centred, and finds out what the plate looks like.
-// It never adds, buys or removes a shop item.
+// It never puts a part on a car: a new plate style is bought in the shop, by pressing the
+// shop's own buttons (shop_buy.hpp).
 #include <vise.hpp>
 #include <vise_game.hpp>
 #include <vise_builtins.hpp>
@@ -15,12 +16,14 @@
 #include "plate_center.hpp"
 #include "plate_look.hpp"
 #include "plate_counter.hpp"
+#include "game_hints.hpp"
+#include "shop_buy.hpp"
+#include "wallet.hpp"
 #include <chrono>
 #include <string>
 #include <tuple>
 #include <array>
 #include <map>
-#include <set>
 #include <cstdlib>
 #include <utility>
 #include <string_view>
@@ -29,11 +32,7 @@
 namespace {
 
 constexpr uint64_t kItemsForSlot = 0x0E0FD900737C79F8ull, kItemsOnVehicle = 0xA94B764BC661FD57ull,
-                   kShopExit = 0xD7E9B1D714DD08B9ull, kSlotOfItem = 0xAC7E989CA0303B7Aull;
-// The button hints the game draws in the corner, on top of everything.
-constexpr uint64_t kPromptBegin = vise::natives::HUD::_UI_PROMPT_REGISTER_BEGIN, kPromptEnd = vise::natives::HUD::_UI_PROMPT_END_REGISTRATION,
-                   kPromptShow = vise::natives::HUD::_UI_PROMPT_SET_VISIBLE, kPromptDelete = vise::natives::HUD::_UI_PROMPT_DELETE,
-                   kPromptText = vise::natives::HUD::UI_PROMPT_SET_TEXT, kPromptValid = vise::natives::HUD::_UI_PROMPT_IS_VALID;
+                   kShopExit = 0xD7E9B1D714DD08B9ull;
 constexpr uint32_t kYButtons[] = {0xD596CFB0u, 0x771D6E13u, 0x7C0162C0u};
 constexpr uint32_t kRing = 4096;
 constexpr uint16_t kAllButtons = 0xFFFF;
@@ -43,7 +42,7 @@ static_assert(sizeof(RawPad) == 16);
 
 struct State {
     vise::Host host{nullptr};
-    vise_handle_t tick{}, typing{}, done{}, keyed{}, picks{};
+    vise_handle_t tick{}, typing{}, done{}, keyed{}, picks{}, cancels{};
     vise_native_tracer_api_v1 tracer{};
     bool tracing = false, y_down = true, masked = false;
     uint64_t seen = 0;
@@ -64,13 +63,34 @@ struct State {
     plate_counter::Counter counter;
     int apply_style = -1, picked = -1;
     bool show_styles = false;
-    std::map<int32_t, bool> hints; // the game's button hints, and whether it shows them
-    std::set<int32_t> hints_away;  // the ones hidden behind the full screen
-    double hints_checked = -10;
-    bool hints_told = false;
-    uint32_t keep = 0, keep_from = 0; // the style chosen here, and the one before it
-    double keep_at = -1;
-    int keep_left = 0;
+    game_hints::Hints hints;
+    int over = 0; // ticks since the script last said that you are typing
+    // Buying a style.
+    shop_buy::Buyer buyer;
+    pad_hook::Press press;
+    // Leading the shop along while a style is looked at.
+    bool held_back = false;    // the player's controller doesn't reach the game now
+    uint32_t look_at = 0;      // the style in the middle of the screen
+    double looked_at = 0;      // since when
+    bool let = false, lost = false; // the script leaves the game's controls on; the shop couldn't be led
+    int let_ticks = 0, heard = 0;   // ticks since the script was told of a purchase
+    double after_until = -1;        // the shop is still busy with one
+    int64_t bought_money = -1;
+    std::string buy_text;
+    uint32_t mine = 0;         // the plate that is the player's, not one the shop shows on the car
+    int mine_told = -2;
+    bool cancel = false, shut_meanwhile = false;
+    uint64_t status_at = 0;    // the shop's word under the plates
+    uint32_t status = 0, worn = 0;
+    double status_looked = -10, steady_since = 0;
+    int status_tries = 0;
+    bool status_works = false; // it has said "Applied" at least once
+    std::string check_text;    // the plate after a purchase, looked at again a few times
+    double check_at = 0;
+    int check_left = 0;
+    double tidy_at = -1;
+    int(WINAPI* parts_of)(vise::NativeHandle, uint32_t*, int) = nullptr; // ViceHook's
+    int(WINAPI* part_off)(vise::NativeHandle, uint32_t) = nullptr;
     double look_checked = -10;
     std::vector<std::string> centred; // plates to centre, oldest first; kept in a file
     std::wstring folder;              // the plugin's, with a slash at the end
@@ -208,6 +228,9 @@ int number(std::string_view json, std::string_view name, int otherwise) {
     if (k == json.npos) return otherwise;
     return std::atoi(std::string(json.substr(k + name.size() + 3, 12)).c_str());
 }
+void VISE_CALL on_cancel(void*, vise_str_view_t, vise_str_view_t) {
+    if (g) g->cancel = true;
+}
 // The style in the middle of the screen changed.
 void VISE_CALL on_pick(void*, vise_str_view_t, vise_str_view_t p) {
     try {
@@ -232,7 +255,7 @@ const char* pad_name() {
 // Goes up when the plugin and the script change what they tell each other. The script has
 // the same number, and says so when they differ: a changed script is read while the game
 // runs, a plugin only when it starts.
-constexpr int kPair = 4;
+constexpr int kPair = 10;
 void send_page() {
     send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\",\"pair\":" + std::to_string(kPair) + "}");
 }
@@ -257,18 +280,6 @@ void find_controls(double t) {
                                          : "the game's input wasn't found, so the shop may react while you type");
 }
 
-// The game's own hints would show through the full screen's, so they are away while it is
-// open, and come back after it.
-void follow_hints(const vise_native_trace_event_v1& e) {
-    if (e.hash == kPromptBegin) {
-        if (const auto h = static_cast<int32_t>(e.result); h > 0) g->hints[h] = true;
-    } else if (const auto h = static_cast<int32_t>(e.args[0]); h > 0) {
-        if (e.hash == kPromptDelete) g->hints.erase(h), g->hints_away.erase(h);
-        else if (e.hash == kPromptShow) g->hints[h] = (e.args[1] & 0xFF) != 0;
-        else if (e.hash == kPromptEnd || e.hash == kPromptText) g->hints.emplace(h, true);
-    }
-}
-
 void read_shop(double t) {
     vise_native_trace_stats_v1 st{};
     g->tracer.stats(g->tracer.ctx, &st);
@@ -285,12 +296,16 @@ void read_shop(double t) {
                 g->page.slot_query(slot);
                 if (slot == PlatePage::kStyle) g->vehicle = {e.args[0], e.args[1]};
             } else if (e.hash == kItemsOnVehicle) g->page.vehicle_query();
-            else if (e.hash == kShopExit) g->page.shop_exit(), g->keep_at = t + 1.0, g->keep_left = 5;
-            else if (e.hash == kSlotOfItem && static_cast<uint32_t>(e.result) == plate_styles::kSlot) g->counter.shop_lists(static_cast<uint32_t>(e.args[0]));
-            else follow_hints(e);
+            else if (e.hash == kShopExit) g->page.shop_exit();
         }
     }
-    if (g->page.end_tick(t)) {
+    const bool changed = g->page.end_tick(t);
+    // Buying makes the shop ask about other things too, which looks like leaving the page.
+    if (changed && !g->page.open && (g->buyer.busy() || t < g->after_until)) {
+        g->page.open = g->shut_meanwhile = true;
+        return;
+    }
+    if (changed) {
         say(g->page.open ? "plate page open" : "plate page closed");
         g->look_at_plate = g->page.open;
         g->page_moved = true;
@@ -305,16 +320,11 @@ std::string plate_text() {
     return clean(text);
 }
 
-// The car on the plate page, for looking at and changing its plate style. Swapping is
-// done with the two calls the shop itself makes when you try a style on.
+// The car on the plate page, for looking at its plate style.
 struct ShopCar final : plate_counter::Game {
     vise::game::NativeInvoker inv{g->host};
     uint32_t current() override {
         return inv.call<uint32_t>(vise::natives::VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE, g->vehicle, plate_styles::kSlot);
-    }
-    void put(uint32_t old, uint32_t item) override {
-        if (old != 0) (void)inv.invoke_void(vise::natives::VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE, g->vehicle, old);
-        if (item != 0) (void)inv.invoke_void(vise::natives::VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE, g->vehicle, item, false);
     }
     uint32_t slot_of(uint32_t item) override { return inv.call<uint32_t>(vise::natives::VEHICLE::_GET_VEHICLE_MOD_ITEM_SLOT, item); }
     uint32_t category_of(uint32_t item) override {
@@ -336,90 +346,254 @@ void run_counter(double t) {
         for (size_t i = 0; i < text.size() && i < codes.size(); ++i) codes[i] = letter_strip::code_of(text[i]);
         plate_look::Looks::watch(codes);
     }
-    if (g->picked >= 0) g->counter.pick(g->picked);
+    if (g->picked >= 0) {
+        g->counter.pick(g->picked);
+        g->look_at = g->counter.chosen_item(g->picked);
+        g->looked_at = t;
+    }
     g->picked = -1;
     ShopCar car;
     g->counter.tick(t, car, t < g->typing_until);
 }
 
-// The shop puts the style it knows of back on when its page closes. The one chosen here
-// goes on again then, unless you bought another in the meantime.
-void keep_style(double t) {
-    if (g->keep == 0 || g->keep_left == 0 || t < g->keep_at) return;
-    g->keep_at = t + 1.5;
-    --g->keep_left;
+// ---- buying a style ----
+
+// The word under the plates, "Applied" or "Not owned": where it is on a 3840 x 2160 screen,
+// and the game's number for "Applied". Seen in the game (1.0.2.1).
+constexpr float kStatusX = 144, kStatusY = 2031;
+constexpr uint32_t kApplied = 0x638A4C19;
+
+void tell_mine() {
+    const int i = g->counter.find(g->mine);
+    if (i == g->mine_told) return;
+    g->mine_told = i;
+    send("dmvi:mine", "{\"i\":" + std::to_string(i) + "}");
+}
+// What the shop says about the plate that is looked at, and so which one is the player's.
+void watch_status(double t) {
+    ShopCar car;
+    const uint32_t worn = car.current();
+    uint32_t status = g->hints.words(g->status_at, kStatusX, kStatusY);
+    if (status == 0) {
+        g->status_at = 0;
+        if (t - g->status_looked > 0.5 && g->status_tries < 8) {
+            g->status_looked = t;
+            ++g->status_tries;
+            g->status_at = g->hints.words_at(kStatusX, kStatusY);
+            status = g->hints.words(g->status_at, kStatusX, kStatusY);
+        }
+    }
+    if (status != g->status) {
+        char b[60];
+        std::snprintf(b, sizeof b, "the shop's word: %08X%s", status, status == kApplied ? " (applied)" : "");
+        line(b);
+    }
+    if (worn != g->worn || status != g->status) g->steady_since = t;
+    g->worn = worn;
+    g->status = status;
+    g->status_works = g->status_works || status == kApplied;
+    // The word changes at once, the plate on the car a moment later: both have to rest.
+    if (!g->buyer.busy() && worn != 0 && t - g->steady_since > 1.0 && g->status_works && status != 0) {
+        if (status == kApplied) g->mine = worn;
+        else if (g->mine == worn) g->mine = 0;
+    }
+    tell_mine();
+}
+
+// Every part of the car, with ViceHook's help. Empty: can't tell.
+std::vector<uint32_t> parts() {
+    std::vector<uint32_t> all(1024);
+    const int n = g->parts_of && g->part_off ? g->parts_of(g->vehicle, all.data(), static_cast<int>(all.size())) : 0;
+    all.resize(n > 0 && n <= 1024 ? static_cast<size_t>(n) : 0);
+    return all;
+}
+std::string item_name(uint32_t item) {
+    char b[16];
+    std::snprintf(b, sizeof b, "%08X ", item);
+    return b + g->counter.name_of(item);
+}
+void log_parts() {
+    ShopCar car;
+    const auto all = parts();
+    std::string s = "the car has " + std::to_string(all.size()) + " parts";
+    for (uint32_t p : all) {
+        const uint32_t slot = car.slot_of(p);
+        if (slot == plate_styles::kSlot) s += ", plate " + item_name(p);
+        else if (slot == PlatePage::kPart) s += ", mount " + item_name(p);
+    }
+    line(s + "; the shop's plate: " + item_name(car.current()));
+}
+// Tests up to 7 put plates on behind the shop's back. Such a one stays on the car next to
+// the plate you buy. Takes those off, once the car has a plate of the shop.
+void tidy(double t) {
+    if (g->tidy_at < 0 || t < g->tidy_at) return;
+    g->tidy_at = -1;
     ShopCar car;
     if (!car.there()) return;
     const uint32_t on = car.current();
-    if (on == g->keep) return;
-    if (on == g->keep_from) {
-        car.put(on, g->keep);
-        line("the shop put the old plate style back, so " + g->counter.name_of(g->keep) + " went on again");
-    } else {
-        line("another plate style was chosen in the shop: " + g->counter.name_of(on));
-        g->keep = 0;
-    }
+    if (g->counter.find(on) < 0) return;
+    int plates = 0;
+    const auto all = parts();
+    for (uint32_t p : all) plates += g->counter.is_plate(p);
+    if (plates < 2 || std::find(all.begin(), all.end(), on) == all.end()) return;
+    for (uint32_t p : all)
+        if (p != on && g->counter.is_plate(p)) line("a second plate, " + item_name(p) + (g->part_off(g->vehicle, p) ? ", taken off" : ", stays"));
+    log_parts();
 }
+
 void page_changed(double t) {
     if (g->page.open) {
         g->look_checked = -10;
         g->counter.opened();
+        g->mine_told = -2;
+        g->status_at = 0;
+        g->status = 0;
+        g->status_tries = 0;
+        g->status_looked = t - 0.2; // the page slides in first
+        g->steady_since = t;
         ShopCar car;
+        g->mine = car.there() ? car.current() : 0;
+        log_parts();
         g->show_styles = car.there() && !car.inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle);
     } else {
         g->counter.closed();
-        g->keep_at = t + 1.0;
-        g->keep_left = 5;
+        g->tidy_at = t + 2.0;
     }
 }
 
-void write_plate() {
-    const std::string text = std::move(g->apply);
-    g->apply.clear();
-    ShopCar car;
-    const uint32_t style = g->counter.chosen_item(g->apply_style), on = car.current();
-    g->apply_style = -1;
-    if (style != 0 && on != 0 && style != on) {
-        g->keep_from = on;
-        g->keep = style;
-        car.put(on, style);
-        say("plate style set to " + g->counter.name_of(style) + ", was " + g->counter.name_of(on));
-    } else if (style != 0) g->keep = 0;
+void write_text(const std::string& text, const std::string& more) {
     const auto ok = vise::vehicle::set_plate_text(g->host, g->vehicle, text.c_str());
     const bool good = ok && *ok;
     say((good ? "plate set to " : "the game refused plate ") + text);
     if (good) centre(text);
-    send("dmvi:result", std::string("{\"ok\":") + (good ? "true" : "false") + ",\"text\":\"" + text + "\"}");
+    send("dmvi:result", std::string("{\"ok\":") + (good ? "true" : "false") + ",\"text\":\"" + text + "\"" + more + "}");
 }
 
-// Out of the way while the full screen is open, and back after it.
-void hide_hints(const vise::game::NativeInvoker& inv, double t, bool away) {
-    if (away && t - g->hints_checked < 0.1) return;
-    if (!away && g->hints_away.empty()) return;
-    g->hints_checked = t;
-    const auto valid = [&](int32_t h) { return inv.call<bool>(kPromptValid, h); };
-    if (away && !std::exchange(g->hints_told, true)) line("the game's button hints seen so far: " + std::to_string(g->hints.size()));
-    if (away) {
-        const size_t before = g->hints_away.size();
-        for (auto it = g->hints.begin(); it != g->hints.end();) {
-            if (!valid(it->first)) {
-                g->hints_away.erase(it->first);
-                it = g->hints.erase(it);
-                continue;
-            }
-            if (it->second) {
-                (void)inv.invoke_void(kPromptShow, it->first, false);
-                g->hints_away.insert(it->first);
-            }
-            ++it;
-        }
-        if (g->hints_away.size() > before) line("the game's button hints hidden: " + std::to_string(g->hints_away.size()) + " of " + std::to_string(g->hints.size()));
-    } else {
-        for (int32_t h : g->hints_away)
-            if (const auto it = g->hints.find(h); it != g->hints.end() && it->second && valid(h)) (void)inv.invoke_void(kPromptShow, h, true);
-        g->hints_away.clear();
-        line("the game's button hints are back");
+// SAVE was pressed: with the plate you have, only the text changes. Another one is bought.
+void write_plate(double t) {
+    const std::string text = std::move(g->apply);
+    g->apply.clear();
+    g->check_left = 0;
+    const int chosen = std::exchange(g->apply_style, -1);
+    const uint32_t style = g->counter.chosen_item(chosen);
+    if (g->buyer.busy()) return;
+    if (style == 0 || chosen == g->counter.find(g->mine)) return write_text(text, "");
+    say("to buy: " + item_name(style) + ", now " + item_name(g->mine) + ", money " + std::to_string(wallet::all()));
+    g->buy_text = text;
+    g->cancel = g->shut_meanwhile = false;
+    g->status_tries = 0;
+    if (!g->buyer.following()) g->press.stop(); // else a press on its way gets to its end
+    g->buyer.begin(t, style, kApplied, g->worn, g->steady_since);
+    g->heard = 0;
+    send("dmvi:buying", "{\"i\":" + std::to_string(chosen) + "}");
+}
+// The game has most plates twice: the same plate, as another part.
+bool same_plate(uint32_t a, uint32_t b) {
+    return a == b || (a != 0 && b != 0 && g->counter.find(a) >= 0 && g->counter.find(a) == g->counter.find(b));
+}
+// The script switches the game's controls off while you type. The shop needs them to be led.
+void let_controls(bool on) {
+    if (g->let == on) return;
+    g->let = on;
+    g->let_ticks = 0;
+    send("dmvi:let", on ? "{\"on\":true}" : "{\"on\":false}");
+}
+// While you look at a style, the shop goes to it behind the screen, so buying it is quick.
+// Only with the player's own controller held back, and only between plates whose places are
+// known. If it doesn't work out, buying does all of the way itself.
+void lead_shop(double t) {
+    const bool screen = t < g->typing_until;
+    if (!screen) {
+        if (g->buyer.following()) g->buyer.stop(), g->press.stop();
+        g->look_at = 0;
+        g->lost = false;
+        return let_controls(false);
     }
+    if (g->buyer.busy() || g->check_left > 0 || !g->held_back || g->lost || g->look_at == 0 || !g->page.open) return;
+    const auto known = [](uint32_t item) { return g->counter.place(item).group >= 0; };
+    if (g->buyer.following() ? g->buyer.want() != g->look_at : !same_plate(g->look_at, g->worn)) {
+        if (t - g->looked_at < 0.1 || !known(g->look_at) || (g->worn != 0 && !known(g->worn))) return;
+        let_controls(true);
+        if (++g->let_ticks < 3) return; // the script hears of it first
+        if (!g->buyer.following()) line("the shop follows: " + item_name(g->look_at));
+        g->buyer.follow(t, g->look_at, kApplied);
+    }
+    if (!g->buyer.following()) return;
+    const uint32_t before = g->worn;
+    const auto end = g->buyer.tick(t, {g->worn, g->status, -1, false});
+    if (end != shop_buy::End::none) {
+        g->lost = true;
+        g->press.stop();
+        line(std::string("the shop doesn't follow: ") + shop_buy::word(end));
+        let_controls(false);
+    } else if (g->buyer.there() && same_plate(before, g->look_at) && !g->press.busy()) {
+        g->buyer.stop();
+        line("the shop is there");
+        let_controls(false);
+    }
+}
+void page_after(double) {
+    // Did the page really close meanwhile? If its word is still there, no.
+    if (g->shut_meanwhile && g->status == 0) {
+        g->page.close();
+        g->page_moved = true;
+        say("plate page closed");
+        send_page();
+    }
+    g->shut_meanwhile = false;
+}
+// DMVI is done as soon as the money is gone. The shop needs a moment more.
+void after_buying(double t) {
+    if (g->after_until < 0 || t < g->after_until) return;
+    g->after_until = -1;
+    if (wallet::all() != g->bought_money) line("money a moment later: " + std::to_string(wallet::all()));
+    page_after(t);
+}
+void run_buyer(double t) {
+    g->press.tick(t);
+    lead_shop(t);
+    if (!g->buyer.busy()) return after_buying(t);
+    const uint32_t before = g->worn;
+    watch_status(t);
+    if (++g->heard < 4) return; // by then the script leaves the game's controls on
+    if (g->worn != before) line("on the car: " + item_name(g->worn));
+    const auto end = g->buyer.tick(t, {g->worn, g->status, wallet::all(), std::exchange(g->cancel, false)});
+    if (end == shop_buy::End::none) return;
+    g->press.stop();
+    say(std::string("buying: ") + shop_buy::word(end) + ", paid " + std::to_string(g->buyer.paid()) + ", money " + std::to_string(wallet::all()));
+    if (end == shop_buy::End::bought) {
+        g->mine = same_plate(g->worn, g->buyer.want()) ? g->worn : g->buyer.want(); // as the shop has it
+        tell_mine();
+        write_text(g->buy_text, ",\"bought\":true,\"paid\":" + std::to_string(g->buyer.paid()));
+        g->check_text = g->buy_text;
+        g->check_at = t + 0.5;
+        g->check_left = 4;
+        g->after_until = t + 1.5;
+        g->bought_money = wallet::all();
+        g->tidy_at = t + 2;
+    } else {
+        g->lost = true; // no second try on its own
+        send("dmvi:result", std::string("{\"ok\":false,\"why\":\"") + shop_buy::word(end) + "\"}");
+    }
+    if (end != shop_buy::End::bought) page_after(t);
+}
+// The shop may write the plate once more after a purchase, with the old text.
+void check_text(double t) {
+    if (g->check_left == 0 || t < g->check_at) return;
+    g->check_at = t + 1;
+    --g->check_left;
+    ShopCar car;
+    if (!car.there() || plate_text() == g->check_text) return;
+    line("the plate said " + plate_text() + " again");
+    (void)vise::vehicle::set_plate_text(g->host, g->vehicle, g->check_text.c_str());
+}
+
+// The game's own hints are out of the way while the full screen is open.
+void hide_hints(double t) {
+    g->hints.follow(t);
+    g->over = t < g->typing_until ? 0 : g->over + 1;
+    if (g->over == 0) g->hints.hide(t);
+    else if (g->over >= 3) g->hints.show(); // one long frame is not the end
 }
 
 void block_buttons(double t) {
@@ -430,6 +604,7 @@ void block_buttons(double t) {
     if (typing && !g->masked) {
         g->masked = true;
         const auto took = pad_hook::block();
+        g->held_back = took.pad && took.keys;
         line(std::string("typing: controller ") + (took.pad ? "held back" : "not held back") + ", keyboard " +
              (took.keys ? "held back" : "not held back"));
         g->pad_was = pad_hook::pad_reads.load();
@@ -452,7 +627,7 @@ void block_buttons(double t) {
         }
     } else if (g->masked && t - g->mask_since > (((have_pad && pad.buttons != 0) || shared != 0) ? 2.0 : 0.6)) {
         // let go first, so the press that closed the keyboard doesn't reach the shop
-        g->masked = false;
+        g->masked = g->held_back = false;
         say("typing over. Kept from the game: " + std::to_string(pad_hook::pad_reads.load() - g->pad_was) +
             " controller reads, " + std::to_string(pad_hook::key_reads.load() - g->keys_was) + " keyboard reads, " +
             std::to_string(pad_hook::strangers.load()) + " through a copy");
@@ -480,10 +655,12 @@ void VISE_CALL on_tick(void*, double) {
         const vise::game::NativeInvoker inv(g->host);
         if (!inv.ready()) return;
         if (std::exchange(g->page_moved, false)) page_changed(t);
-        if (!g->apply.empty()) write_plate();
-        hide_hints(inv, t, t < g->typing_until);
+        if (!g->apply.empty()) write_plate(t);
+        run_buyer(t);
+        check_text(t);
+        tidy(t);
+        hide_hints(t);
         draw_centred(t);
-        keep_style(t);
         if (!g->page.open) {
             g->y_down = true;
             g->key = false;
@@ -500,6 +677,7 @@ void VISE_CALL on_tick(void*, double) {
             return;
         }
         run_counter(t);
+        if (!g->buyer.busy() && g->show_styles) watch_status(t);
         if (g->look_at_plate) { // a plate typed before this version
             g->look_at_plate = false;
             if (!inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle)) centre(plate_text());
@@ -528,13 +706,14 @@ void stop() {
     if (!g) return;
     if (g->masked && g->set_mask) g->set_mask(0);
     pad_hook::unblock();
+    g->hints.remove(g->host);
     g->center.remove(g->host);
     g->counter.stop();
     if (g->tracing) {
         g->tracer.set_enabled(g->tracer.ctx, 0);
         g->tracer.clear_filters(g->tracer.ctx);
     }
-    for (auto h : {g->typing, g->done, g->keyed, g->picks})
+    for (auto h : {g->typing, g->done, g->keyed, g->picks, g->cancels})
         if (vise_handle_valid(h)) (void)g->host.unsubscribe_event(h);
     if (vise_handle_valid(g->tick)) (void)g->host.unregister_tick(g->tick);
     if (g->file != INVALID_HANDLE_VALUE) CloseHandle(g->file);
@@ -549,14 +728,22 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         const vise::Host api(host);
         if (const auto s = api.check(); s != VISE_OK) return s;
         if (g) return VISE_ERR_ALREADY_REGISTERED;
-        if (const auto s = vise::fill_info(info, "dmvi", "2.0-test3", "UnimpressivelyRural"); s != VISE_OK) return s;
+        if (const auto s = vise::fill_info(info, "dmvi", "1.0.0-beta.1", "UnimpressivelyRural"); s != VISE_OK) return s;
         g = new State;
         g->host = api;
         g->events.resize(kRing);
         open_file();
-        line("DMVI 2.0 test 3");
+        line("DMVI 1.0.0-beta.1");
         read_centred();
         g->counter.log = [](const std::string& s) { line(s); };
+        g->hints.log = g->counter.log;
+        g->buyer.log = g->counter.log;
+        g->buyer.press = [](uint32_t button, double seconds) { g->press.down(button, now(), seconds); };
+        g->buyer.pressing = [] { return g->press.busy(); };
+        g->buyer.stuck = [] { return g->press.stuck(now()); };
+        g->buyer.place = [](uint32_t item) { return g->counter.place(item); };
+        g->buyer.same = &same_plate;
+        g->hints.corner = [](bool free) { send("dmvi:corner", std::string("{\"free\":") + (free ? "true" : "false") + "}"); };
         g->counter.send = [](const char* name, const std::string& json) { send(name, json); };
         g->counter.save = [](const std::string& all) { write_file(L"dmvi-styles.txt", all); };
         g->counter.saved = read_file(L"dmvi-styles.txt");
@@ -572,8 +759,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         image.size = sizeof image;
         if (api.target_image(&image) == VISE_OK) {
             g->image_base = image.base_address;
+            g->hints.attach(api, g->image_base);
+            line(wallet::find(g->image_base) ? "the money can be read" : "the money can't be read");
         }
-        g->block_keys = find<decltype(g->block_keys)>(GetModuleHandleW(L"ViceHook.dll"), "blockGameInput");
+        const HMODULE vicehook = GetModuleHandleW(L"ViceHook.dll");
+        g->block_keys = find<decltype(g->block_keys)>(vicehook, "blockGameInput");
+        g->parts_of = find<decltype(g->parts_of)>(vicehook, "getVehicleParts");
+        g->part_off = find<decltype(g->part_off)>(vicehook, "removeVehiclePart");
         line(std::string("game image ") + (g->image_base ? "found" : "not found") + ", ViceHook keyboard block " +
              (g->block_keys ? "found" : "not found"));
         const HMODULE pad = GetModuleHandleW(L"xinput1_4.dll");
@@ -583,12 +775,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         for (const auto& [name, fn, handle] : {std::tuple{"dmvi:typing", &on_typing, &g->typing},
                                                std::tuple{"dmvi:done", &on_done, &g->done},
                                                std::tuple{"dmvi:key", &on_key, &g->keyed},
+                                               std::tuple{"dmvi:cancel", &on_cancel, &g->cancels},
                                                std::tuple{"dmvi:pick", &on_pick, &g->picks}})
             if (const auto s = api.subscribe_event(name, fn, nullptr, handle); s != VISE_OK) { stop(); return s; }
         if (const auto s = api.register_tick(on_tick, nullptr, &g->tick); s != VISE_OK) { stop(); return s; }
         a.clear_filters(a.ctx);
-        for (uint64_t h : {kItemsForSlot, kItemsOnVehicle, kShopExit, kSlotOfItem, kPromptBegin, kPromptEnd, kPromptShow,
-                           kPromptDelete, kPromptText}) a.add_allow(a.ctx, h);
+        // Only calls the shop makes seldom. Following one it makes thousands of times
+        // slows the whole shop down.
+        for (uint64_t h : {kItemsForSlot, kItemsOnVehicle, kShopExit}) a.add_allow(a.ctx, h);
         a.set_flags(a.ctx, 0, 1, 0, 0);
         a.clear_records(a.ctx);
         a.set_enabled(a.ctx, 1);

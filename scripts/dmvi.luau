@@ -2,9 +2,9 @@
 -- DMVI: custom plates (GTA VI 1.0.2.1, VISE Luau script)
 --
 -- In a mod shop, open the license plate styles and press Y / Triangle: a full screen with
--- every plate style of the game, and your own text on it. Nothing is bought. Needs
--- dmvi.asi in VISE's plugins folder: it finds the page and the plates' pictures and
--- changes the plate; this draws the rest.
+-- every plate style of the game, and your own text on it. The text is free. Another style is
+-- bought from the shop, at its price. Needs dmvi.asi in VISE's plugins folder: it finds the
+-- page and the plates' pictures, buys and changes the plate; this draws the rest.
 
 local UI = require("ui_kit")
 
@@ -15,7 +15,7 @@ local BUTTONS = "auto"
 local EDIT_KEY = "T"
 
 -- The same number as in the plugin. When they differ, one of the two files is old.
-local PAIR = 4
+local PAIR = 10
 local pair = 0 -- what the plugin says; test 1 and 2 said nothing
 
 local page_open = false
@@ -25,6 +25,10 @@ local sony = false
 local keyboard: any = nil
 local want_open: string? = nil -- opened on the tick, not inside an event
 local want_style = 0
+local mine = 0 -- the style that is on the car for good, 0 when it isn't on the list
+-- After SAVE, until the plugin says how it went: the plate stays on the screen.
+type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean }
+local buying: Buying? = nil
 local pad_buttons = 0 -- the controller while typing, as the plugin reads it
 
 local function clean(text: string): string
@@ -54,8 +58,9 @@ for _, name in ipairs({
     table.insert(BLOCK, vise.joaat(name))
 end
 
+local let_through = false -- the plugin works the shop's menu, and keeps your buttons away from it itself
 local function block_game()
-    if not vise.native.available() then
+    if let_through or not vise.native.available() then
         return
     end
     for _, group in ipairs({ 0, 2 }) do
@@ -338,13 +343,17 @@ end
 -- Where the plate's 8 letter boxes are, as shares of the plate, measured on the game's
 -- Leonida Classic White.
 local BOXES = { width = 0.8635, height = 0.43, middle = 0.5 }
+-- Where their middle is on the plates that have them lower.
+local LOWER: { [string]: { middle: number, height: number } } = {
+    ["Gloriana Classic Red"] = { middle = 0.624, height = 0.474 }, -- measured in the game
+}
 local CODES = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 local PRESS = 0.14 -- seconds a letter takes to be pressed into the plate
 
-local function draw_letters(text: string, x: number, y: number, w: number, h: number, ages: { number }, ink: { number })
+local function draw_letters(text: string, x: number, y: number, w: number, h: number, ages: { number }, ink: { number }, boxes: any)
     local D = UI.draw
-    local bw, bh = w * BOXES.width / 8, h * BOXES.height
-    local left, top = x + (w - bw * #text) / 2, y + h * BOXES.middle - bh / 2
+    local bw, bh = w * BOXES.width / 8, h * boxes.height
+    local left, top = x + (w - bw * #text) / 2, y + h * boxes.middle - bh / 2
     local dark = { ink[1] * 0.45, ink[2] * 0.45, ink[3] * 0.45, 0.55 }
     local bright = { 255, 255, 255, 0.45 }
     local off = math.max(1, h / 215)
@@ -390,11 +399,13 @@ local function draw_plate(style: number, text: string, x: number, y: number, w: 
     end
     local ink = inks[style] or { 30, 30, 34, 1 }
     local cx, cy, ch
+    local named = styles[style]
+    local boxes = named ~= nil and LOWER[named.name] or BOXES
     if look.letters ~= nil then
-        cx, cy, ch = draw_letters(text, x, y, w, h, ages, ink)
+        cx, cy, ch = draw_letters(text, x, y, w, h, ages, ink, boxes)
     else
-        local wide = words(text, x + w / 2, y + h * 0.32, h * 0.36, ink, "center")
-        cx, cy, ch = x + w / 2 + wide / 2 + 6, y + h * 0.285, h * BOXES.height
+        local wide = words(text, x + w / 2, y + h * (boxes.middle - 0.18), h * 0.36, ink, "center")
+        cx, cy, ch = x + w / 2 + wide / 2 + 6, y + h * (boxes.middle - boxes.height / 2), h * boxes.height
     end
     if caret then
         D.rect(cx + 2, cy + ch * 0.06, 5, ch * 0.88, ORANGE)
@@ -405,9 +416,12 @@ local PLATE = { x = 530, y = 70, w = 860, h = 430 }
 local ROW = { x = 410, y = 526, w = 1100, h = 115, n = 6, gap = 12 }
 local KEYS = { y = 663, w = 103.7, h = 58, gap = 7 }
 
--- What each button does, under the keys. The game's own hints for the shop page are in the
--- bottom right corner and are drawn after everything a script can draw.
-local HINTS = { right = 1510, middle = 956 }
+-- What each button does, bottom right as the game has it, but in DMVI's letters. The plugin
+-- hides the game's own hints there. If it can't, ours are under the keys instead, because the
+-- game's are drawn after everything a script can draw.
+local CORNER = { left = 60, right = 1860, middle = 1024 }
+local UNDER_KEYS = { left = 410, right = 1510, middle = 956 }
+local hints_at = CORNER
 local function button(name: string, key: string, x: number, cy: number): number
     local D = UI.draw
     if shown ~= "keyboard" then
@@ -419,27 +433,31 @@ local function button(name: string, key: string, x: number, cy: number): number
     words(key, x - w / 2, cy - 7, 14, INKY, "center")
     return w
 end
-local function draw_hints()
-    local x = HINTS.right
-    for _, h in ipairs({ { "BACK", "btn_b", "ESC" }, { "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }) do
+local function draw_hints(style: number)
+    local x = hints_at.right
+    local list = { { "BACK", "btn_b", "ESC" }, { if style >= 1 and style ~= mine then "BUY" else "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }
+    if buying ~= nil then
+        list = { { "CANCEL", "btn_b", "ESC" } }
+    end
+    for _, h in ipairs(list) do
         if shown == "keyboard" and h[3] == "" then
             continue
         end
-        x -= button(h[2], h[3], x, HINTS.middle) + 9
-        x -= words(h[1], x, HINTS.middle - 10, 20.6, PURE, "right") + 30
+        x -= button(h[2], h[3], x, hints_at.middle) + 9
+        x -= words(h[1], x, hints_at.middle - 10, 20.6, PURE, "right") + 30
     end
 end
 -- The shoulder buttons go from category to category.
 local function draw_category_hint()
     if shown ~= "keyboard" and style_count > 0 then
         local D = UI.draw
-        local x = ROW.x
+        local x = hints_at.left
         for _, name in ipairs(if sony then { "L1", "R1" } else { "LB", "RB" }) do
-            D.round_rect(x, HINTS.middle - 15, 42, 30, 9, PURE)
-            words(name, x + 21, HINTS.middle - 7, 14, INKY, "center")
+            D.round_rect(x, hints_at.middle - 15, 42, 30, 9, PURE)
+            words(name, x + 21, hints_at.middle - 7, 14, INKY, "center")
             x += 50
         end
-        words("CATEGORY", x + 1, HINTS.middle - 10, 20.6, PURE)
+        words("CATEGORY", x + 1, hints_at.middle - 10, 20.6, PURE)
     end
 end
 
@@ -468,7 +486,7 @@ local function draw_styles(self: any)
     if style_count == 0 then
         return
     end
-    local color = if self.on_styles then ORANGE else PURE
+    local color = if self.on_styles then ORANGE elseif buying ~= nil then BOX else PURE
     arrow("left", ROW.x - 28, ROW.y + ROW.h / 2, 32, color)
     arrow("right", ROW.x + ROW.w + 28, ROW.y + ROW.h / 2, 32, color)
     -- its name, set like the title at the top
@@ -528,8 +546,18 @@ local function draw_screen(self: any)
             end
         end
     end
-    draw_category_hint()
-    draw_hints()
+    if buying == nil then
+        draw_category_hint()
+        draw_hints(self.style)
+    elseif buying.sure and buying.t > 0.3 then -- mostly it is done before that
+        words("BUYING THIS PLATE FROM THE SHOP", W / 2, KEYS.y + 74, 40, PURE, "center", false, 0.5)
+        words("YOU PAY THE SHOP'S PRICE FOR IT", W / 2, KEYS.y + 134, 20.6, GREY, "center")
+        local at = (buying.t * 0.8) % 1 -- on its way, however long that takes
+        D.rect(ROW.x, KEYS.y + 192, ROW.w, 5, BLUE)
+        local a, b = math.max(at * 1.25 - 0.25, 0), math.min(at * 1.25, 1)
+        D.rect(ROW.x + ROW.w * a, KEYS.y + 192, ROW.w * (b - a), 5, ORANGE)
+        draw_hints(self.style)
+    end
 end
 
 local function picture(key: any, name: string): any
@@ -554,6 +582,9 @@ vise.events.on("dmvi:font", function(p: any)
 end)
 vise.events.on("dmvi:styles", function(p: any)
     styles, small, inks = {}, {}, {}
+    -- The plugin is about to hand its pictures over again under the same names. One that is
+    -- still drawn then can crash the game, so none of them is, from now on.
+    look, font = { i = -2, plate = nil, letters = nil, ink = { 30, 30, 34, 1 } }, nil
     style_count = if type(p) == "table" then tonumber(p.n) or 0 else 0
 end)
 vise.events.on("dmvi:style", function(p: any)
@@ -605,7 +636,9 @@ local function open_keyboard(value: string, style: number)
                 say("Use letters, numbers or spaces.")
                 return
             end
-            vise.events.emit("dmvi:done", { text = text, i = if keyboard ~= nil then keyboard.style - 1 else -1 })
+            local kb = keyboard
+            buying = { text = text, style = if kb ~= nil then kb.style else 0, t = 0, sure = false, first = if kb ~= nil then kb.first else nil, down = true }
+            vise.events.emit("dmvi:done", { text = text, i = if kb ~= nil then kb.style - 1 else -1 })
         end,
     })
     plate_keys(keyboard)
@@ -659,19 +692,61 @@ vise.events.on("dmvi:open", function(p: any)
             else "DMVI: dmvi.luau is an older version. Replace it with the new one.", 8)
     elseif p.stolen == true then
         say("You can't change the plate on a stolen vehicle.")
-    elseif not UI.busy() then
+    elseif not UI.busy() and buying == nil then
         want_open = clean(tostring(p.text or ""))
+        hints_at = CORNER
         want_style = (tonumber(p.i) or -1) + 1
     end
 end)
 
+vise.events.on("dmvi:corner", function(p: any)
+    hints_at = if type(p) == "table" and p.free == false then UNDER_KEYS else CORNER
+end)
+
+vise.events.on("dmvi:let", function(p: any)
+    let_through = type(p) == "table" and p.on == true
+end)
 vise.events.on("dmvi:pad", function(p: any)
     pad_buttons = if type(p) == "table" and type(p.buttons) == "number" then p.buttons else 0
 end)
 
+-- The plate that is the player's own.
+vise.events.on("dmvi:mine", function(p: any)
+    mine = if type(p) == "table" then (tonumber(p.i) or -1) + 1 else 0
+end)
+-- The plugin is buying the style: it presses the shop's own buttons behind this screen.
+vise.events.on("dmvi:buying", function(_: any)
+    if buying ~= nil then
+        buying.sure, buying.t = true, 0
+    end
+end)
+local WHY: { [string]: string } = {
+    ["cancelled"] = "Cancelled. Nothing was bought.",
+    ["not found"] = "DMVI couldn't get to that plate in the shop. Nothing was bought.",
+    ["not sold"] = "The shop didn't sell that plate. Do you have enough money?",
+    ["no controller"] = "DMVI couldn't use the shop's menu. Pick the plate there to buy it.",
+}
 vise.events.on("dmvi:result", function(p: any)
-    if type(p) == "table" then
-        say(if p.ok == true then "Plate set to " .. tostring(p.text) else "The game didn't accept that plate.")
+    if type(p) ~= "table" then
+        return
+    end
+    local bought = buying
+    buying = nil
+    if p.ok ~= true then
+        say(WHY[tostring(p.why)] or "The game didn't accept that plate.", 6)
+    elseif p.bought == true then
+        local name = if bought ~= nil and styles[bought.style] ~= nil then styles[bought.style].name else "Plate"
+        local paid = tonumber(p.paid) or 0
+        say(name .. (if paid > 0 then " bought for $" .. string.format("%d", paid) else " is on your car") .. ". Plate set to " .. tostring(p.text), 5)
+    else
+        say("Plate set to " .. tostring(p.text))
+    end
+end)
+UI.hud(function(dt: number)
+    if buying ~= nil then
+        buying.t += dt
+        draw_screen({ value = buying.text, max = #buying.text, style = buying.style, t = 1, rows = {}, row = 0, col = 0, on_styles = false,
+            first = buying.first })
     end
 end)
 
@@ -861,7 +936,7 @@ local HINT_WAIT, HINT_FADE = 0.6, 0.25
 local page_time = 0
 UI.hud(function(dt: number)
     page_time = if page_open then page_time + dt else 0
-    if page_open and not UI.busy() then
+    if page_open and not UI.busy() and buying == nil then
         pick_button()
         local shade = math.clamp((page_time - HINT_WAIT) / HINT_FADE, 0, 1)
         if shade > 0 then
@@ -886,7 +961,7 @@ end)
 local keys_down: { [string]: boolean } = {}
 local function watch_key(key: string, event: string)
     local ok, down = pcall(vise.input.is_down, key)
-    down = ok and down == true
+    down = ok and down == true and buying == nil
     if keys_down[key] and not down and page_open and not UI.busy() then
         vise.events.emit(event, {})
     end
@@ -894,7 +969,7 @@ local function watch_key(key: string, event: string)
 end
 
 UI.hud(function()
-    if message == nil and page_open and learned.began and not UI.busy() then
+    if message == nil and page_open and learned.began and not UI.busy() and buying == nil then
         local text = if learned.n >= learned.all then "DMVI KNOWS ALL " .. learned.all .. " PLATES"
             else "DMVI KNOWS " .. learned.n .. " OF " .. learned.all .. " PLATES: " .. (if learned.here then "GOT THIS ONE" else "LOOKING...")
         local w = UI.draw.measure(text, 26, "condensed")
@@ -940,7 +1015,20 @@ vise.on_tick(function(dt: number)
         want_open = nil
         open_keyboard(value, want_style)
     end
-    if keyboard ~= nil and UI.is_open(keyboard) then
+    if buying ~= nil and (buying.sure or keyboard == nil or not UI.is_open(keyboard)) then
+        -- The game's own controls stay on: the plugin needs them, and keeps the player's away.
+        block_left = 0.4
+        vise.events.emit("dmvi:typing", {})
+        local ok, escape = pcall(vise.input.is_down, "ESCAPE")
+        local down = bit32.band(pad_buttons, BITS.back) ~= 0 or (ok and escape == true)
+        if down and not buying.down and buying.sure then
+            vise.events.emit("dmvi:cancel", {})
+        end
+        buying.down = down
+        if buying.t > (if buying.sure then 75 else 2) then
+            buying = nil -- the plugin went away
+        end
+    elseif keyboard ~= nil and UI.is_open(keyboard) then
         if page_open then
             block_left = 0.4
         else

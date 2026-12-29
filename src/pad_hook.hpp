@@ -5,6 +5,9 @@
 // Kerosene does (MIT, ACDevkit/Kerosene). The real state is still seen here, so
 // the on-screen keyboard can be used.
 //
+// While DMVI buys a plate for you (shop_buy.hpp), the game sees the buttons it presses
+// instead of nothing.
+//
 // The patches are only in place while you type. The rest of the time the game's
 // tables are exactly as they were.
 #pragma once
@@ -34,6 +37,7 @@ using GamepadFn = bool(WINAPI*)(void*, Gamepad*);
 
 inline std::atomic<bool> blocking{false};
 inline std::atomic<uint32_t> pad_reads{0}, key_reads{0}; // answered while blocking, for the log
+inline std::atomic<uint32_t> given{0}; // buttons the game sees while blocking, as GameInput has them
 inline std::atomic<uint64_t> seen_ms[16]{}; // per XInput button bit: last seen held
 
 // One patched function of one table. Entries are never removed, so a call that is
@@ -92,6 +96,46 @@ inline uint32_t held() {
     return b;
 }
 
+// Presses one button for the game: long enough for it to be read twice, then let go
+// for as long.
+class Press {
+public:
+    void down(uint32_t xinput, double now, double seconds) {
+        uint32_t b = 0;
+        for (int i = 0; i < 16; ++i)
+            if (xinput & (1u << i)) b |= kFromGameInput[i];
+        given.store(b);
+        state_ = 1;
+        until_ = now + seconds;
+        mark(now);
+    }
+    void tick(double now) {
+        if (state_ == 0) return;
+        const uint32_t n = pad_reads.load(std::memory_order_relaxed);
+        if (n != last_) last_ = n, read_at_ = now;
+        if (now < until_ || n - from_ < 2) return;
+        if (state_ == 2) return stop();
+        given.store(0);
+        state_ = 2;
+        until_ = now + 0.05;
+        mark(now);
+    }
+    void stop() {
+        given.store(0);
+        state_ = 0;
+    }
+    bool busy() const { return state_ != 0; }
+    bool stuck(double now) const { return state_ != 0 && now - read_at_ > 2; } // the game isn't reading
+private:
+    void mark(double now) {
+        from_ = last_ = pad_reads.load(std::memory_order_relaxed);
+        read_at_ = now;
+    }
+    int state_ = 0;
+    uint32_t from_ = 0, last_ = 0;
+    double until_ = 0, read_at_ = 0;
+};
+
 inline bool WINAPI on_gamepad(void* self, Gamepad* out) {
     const auto real = reinterpret_cast<GamepadFn>(original(self, kGamepadState));
     const bool ok = real && real(self, out);
@@ -100,6 +144,7 @@ inline bool WINAPI on_gamepad(void* self, Gamepad* out) {
         if (blocking.load(std::memory_order_relaxed)) {
             pad_reads.fetch_add(1, std::memory_order_relaxed);
             std::memset(out, 0, sizeof *out);
+            out->buttons = given.load(std::memory_order_relaxed);
         }
     }
     return ok;
@@ -185,6 +230,7 @@ inline Taken block() {
 // Typing is over: puts the tables back. False: another tool patched on top of ours,
 // which then only passes calls on.
 inline bool unblock() {
+    given.store(0);
     blocking.store(false);
     bool clean = true;
     for (int i = patch_count.load() - 1; i >= 0; --i) {

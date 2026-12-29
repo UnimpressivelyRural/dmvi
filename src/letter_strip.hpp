@@ -41,7 +41,11 @@ struct Text {
         return k;
     }
 };
-inline Text trim(const uint8_t codes[kBoxes]) {
+// Everything past Z is empty on the game's sheets, and not every plate style uses the same
+// one of those for a space.
+inline Text trim(const uint8_t raw[kBoxes]) {
+    uint8_t codes[kBoxes];
+    for (int i = 0; i < kBoxes; ++i) codes[i] = raw[i] < 36 ? raw[i] : kBlank;
     Text t;
     std::memset(t.code, kBlank, sizeof t.code);
     int a = 0, b = kBoxes;

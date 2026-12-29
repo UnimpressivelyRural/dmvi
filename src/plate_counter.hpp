@@ -4,6 +4,7 @@
 #include <functional>
 #include "plate_center.hpp"
 #include "plate_styles.hpp"
+#include "shop_buy.hpp"
 
 namespace plate_counter {
 
@@ -43,6 +44,7 @@ public:
         merge();
         looks_.again();
         sent_ = told_ = 0;
+        rested_ = 0;
         font_up_ = false;
         for (bool& d : dirty_) d = true;
         known_told_ = -1;
@@ -50,7 +52,10 @@ public:
         pick_ = -1;
     }
     // The page closed or the car went.
-    void closed() { plate_look::Looks::rest(); }
+    void closed() {
+        plate_look::Looks::rest();
+        plate_look::look_at_all(false);
+    }
     void pick(int i) {
         if (i >= 0 && i < static_cast<int>(styles_.size())) pick_ = i;
     }
@@ -58,6 +63,20 @@ public:
     int start(Game& car) {
         pick_ = index_of(car.current());
         return pick_;
+    }
+    // Which style of the list this is, or its twin that traffic wears. -1: none.
+    int find(uint32_t item) const { return item == 0 ? -1 : index_of(item); }
+    // Any plate of the game, also the ones that aren't on the list.
+    bool is_plate(uint32_t item) const { return twins_.contains(item); }
+    // Which of the shop's groups it is in and which place it has there.
+    shop_buy::Place place(uint32_t item) const {
+        const int i = find(item);
+        if (i < 0) return {};
+        const std::string& group = styles_[size_t(i)].group;
+        int first = i;
+        while (first > 0 && styles_[size_t(first) - 1].group == group) --first;
+        const int n = plate_styles::group_order(group);
+        return {n < 4 ? n : -1, i - first};
     }
     // The style that was chosen, or 0.
     uint32_t chosen_item(int chosen) const {
@@ -69,10 +88,6 @@ public:
         std::snprintf(b, sizeof b, "%08X", item);
         return i < 0 ? b : styles_[size_t(i)].name;
     }
-    // The shop asked for this part's slot right after asking for the styles, so it lists it.
-    void shop_lists(uint32_t item) {
-        if (stage_ != 2 && listed_.size() < 400) listed_.push_back(item);
-    }
 
     // Once a tick on the plate page. `screen`: the full screen is open.
     void tick(double now, Game& car, bool screen) {
@@ -83,19 +98,14 @@ public:
         }
         plate_look::Seen seen;
         if (plate_look::look_at(seen) && seen.times != 0) {
-            on_plate_ = {seen.at<uint64_t>(plate_look::kBackground), seen.at<uint64_t>(plate_look::kLetters),
-                         seen.at<uint64_t>(plate_look::kBackRelief), seen.at<uint32_t>(plate_look::kWord)};
+            on_plate_ = keys_of(seen);
             times_ = seen.times;
         }
-        if (!font_up_) {
-            if (font_.rgba.empty()) font_ = font();
-            font_up_ = plate_look::hand_picture("dmvi_font", font_, font_key_, log);
-            if (font_up_) send("dmvi:font", "{\"key\":\"" + hex(font_key_) + "\"}");
-            return;
-        }
+        // First of all: with this the script stops drawing every picture it has of us.
         if (told_ == 0) {
             send("dmvi:styles", "{\"n\":" + std::to_string(styles_.size()) + "}");
             told_ = 1;
+            cleared_ = now;
         }
         for (int k = 0; k < 10 && sent_ < styles_.size(); ++k, ++sent_) {
             const Style& s = styles_[sent_];
@@ -108,7 +118,7 @@ public:
             const int on = index_of(car.current());
             learn(now, on);
             pick_ = on;
-        }
+        } else plate_look::look_at_all(false);
         if (unsaved_) { // at once, so nothing is lost whatever happens next
             unsaved_ = false;
             std::vector<Style> all = styles_;
@@ -117,7 +127,16 @@ public:
             log("looks of " + std::to_string(known()) + " of " + std::to_string(styles_.size()) + " styles known");
         }
         tell_known();
-        big(car);
+        // No picture is handed over until the old ones are surely out of use.
+        if (++rested_ < plate_look::kRestTicks || now - cleared_ < plate_look::kRest) return;
+        if (!font_up_) {
+            if (font_.rgba.empty()) font_ = font();
+            font_up_ = plate_look::hand_picture("dmvi_font", font_, font_key_, log);
+            if (font_up_) send("dmvi:font", "{\"key\":\"" + hex(font_key_) + "\"}");
+            return;
+        }
+        // Handing pictures over takes the game a moment, so not while you browse the shop.
+        if (screen) big(now);
         small_ones(now, screen);
     }
     void stop() {
@@ -133,12 +152,15 @@ private:
     plate_styles::Finder finder_;
     plate_look::Looks looks_;
     std::vector<Style> styles_;
-    std::vector<uint32_t> listed_;
     int stage_ = 0, pick_ = -1, on_car_ = -1;
     size_t sent_ = 0, told_ = 0;
+    uint64_t rested_ = 0; // ticks since the script was told to forget its pictures
+    double cleared_ = 0;
     Keys on_plate_, steady_;
     uint32_t times_ = 0, times_then_ = 0;
     int known_told_ = -1;
+    double arrived_ = 0;
+    bool noted_ = false;
     bool moved_ = false, up_[plate_styles::kSheets]{};
     double since_ = 0, uploaded_ = -10;
     bool font_up_ = false, unsaved_ = false;
@@ -181,7 +203,7 @@ private:
     void arrange() {
         styles_ = std::move(finder_.found);
         for (Style& s : styles_) {
-            s.listed = std::find(listed_.begin(), listed_.end(), s.item) != listed_.end();
+            s.listed = plate_styles::is_known(s.item);
             char b[40];
             std::snprintf(b, sizeof b, "style %08X group %08X ", s.item, s.category);
             log(b + s.name + (s.listed ? ", in the shop" : ""));
@@ -191,6 +213,7 @@ private:
         plate_styles::drop_twins(styles_);
         plate_styles::name_groups(styles_);
         plate_styles::sort(styles_);
+        plate_styles::from_text(plate_styles::built_in, styles_, true);
         plate_styles::from_text(saved, styles_);
         merge();
         log(std::to_string(all) + " plate styles found, " + std::to_string(styles_.size()) + " without doubles, looks of " +
@@ -205,16 +228,64 @@ private:
     // Browsing in the shop tells what a style looks like. The plate is drawn anew a moment
     // after the car has the style, so its pictures have to change and then stay a while.
     void learn(double now, int on) {
-        if (on != on_car_) on_car_ = on, moved_ = !on_plate_.same(steady_), steady_ = on_plate_, since_ = now, times_then_ = times_;
+        if (on != on_car_) on_car_ = on, moved_ = !on_plate_.same(steady_), steady_ = on_plate_, since_ = arrived_ = now, times_then_ = times_, noted_ = false;
         else if (!on_plate_.same(steady_)) moved_ = true, steady_ = on_plate_, since_ = now, times_then_ = times_;
-        if (on < 0 || !on_plate_.known() || times_ == times_then_ || styles_[size_t(on)].keys.known()) return;
-        const bool taken = std::any_of(styles_.begin(), styles_.end(), [&](const Style& s) {
-            return s.name != styles_[size_t(on)].name && s.keys.same(on_plate_); });
-        if (taken && !moved_) return; // still the plate before this one
-        if (now - since_ < (moved_ && !taken ? 0.5 : 2.5)) return;
-        styles_[size_t(on)].keys = on_plate_;
+        if (on < 0) return plate_look::look_at_all(false);
+        Style& s = styles_[size_t(on)];
+        const auto other = std::find_if(styles_.begin(), styles_.end(), [&](const Style& o) { return o.name != s.name && o.keys.same(on_plate_); });
+        const bool taken = other != styles_.end();
+        const bool stuck = !s.keys.known() && now - arrived_ > 2; // it should be known by now
+        plate_look::look_at_all(stuck);
+        if (stuck && !noted_ && now - arrived_ > 5) {
+            std::vector<plate_look::Seen> all;
+            if (!plate_look::all_seen(all)) return;
+            noted_ = true;
+            const char* why = !on_plate_.known() ? "its plate has no picture" : times_ == times_then_ ? "no plate with the car's text is drawn" : "the car's plate looks the same";
+            log("not learned yet: " + s.name + ", " + why + (taken ? " (" + other->name + ")" : "") + ", " + text_of(on_plate_) + ". All plates drawn now:");
+            std::vector<Keys> fresh;
+            for (const plate_look::Seen& o : all) {
+                const Keys k = keys_of(o);
+                const auto like = std::find_if(styles_.begin(), styles_.end(), [&](const Style& x) { return x.keys.known() && x.keys.back == k.back; });
+                log("  " + std::to_string(o.times) + " times " + (like != styles_.end() ? like->name : "something new") + ": " + bytes(o.plate, sizeof o.plate) + " |" + bytes(o.record, sizeof o.record));
+                if (k.known() && like == styles_.end()) fresh.push_back(k);
+            }
+            if (fresh.size() == 1) { // the only plate around that no other style has
+                s.keys = fresh[0];
+                s.cell = -1, s.failed = false;
+                unsaved_ = true;
+                log("learned " + s.name + " from all plates drawn");
+                return;
+            }
+        }
+        if (!on_plate_.known() || times_ == times_then_) return;
+        // Long enough for a plate like none before it: half a second. When it looks like
+        // another one, that may still be the plate before this one: it has to have changed
+        // since, and it takes longer. A style learned wrongly is put right.
+        const double wait = s.keys.known() ? (moved_ && !taken ? 2.5 : 1e9) : moved_ ? (taken ? 2.5 : 0.5) : taken ? 1e9 : 2.5;
+        if (now - since_ < wait || s.keys.same(on_plate_)) return;
+        const bool again = s.keys.known();
+        if (again) log("before: " + text_of(s.keys));
+        s.keys = on_plate_;
+        s.cell = -1, s.failed = false;
         unsaved_ = true;
-        log("learned " + styles_[size_t(on)].name);
+        log(std::string(again ? "learned again: " : "learned ") + s.name + (taken ? ", looks like " + other->name : ""));
+    }
+    static std::string text_of(const Keys& k) {
+        char b[80];
+        std::snprintf(b, sizeof b, "%016llX %016llX %08X", static_cast<unsigned long long>(k.back), static_cast<unsigned long long>(k.letters), k.word);
+        return b;
+    }
+    static std::string bytes(const uint8_t* p, size_t n) {
+        std::string l;
+        for (size_t i = 0; i < n; ++i) {
+            char b[4];
+            std::snprintf(b, sizeof b, i % 4 == 0 ? " %02X" : "%02X", p[i]);
+            l += b;
+        }
+        return l;
+    }
+    static Keys keys_of(const plate_look::Seen& s) {
+        return {s.at<uint64_t>(plate_look::kBackground), s.at<uint64_t>(plate_look::kLetters), s.at<uint64_t>(plate_look::kBackRelief), s.at<uint32_t>(plate_look::kWord)};
     }
     // For the count on the shop page.
     void tell_known() {
@@ -224,7 +295,7 @@ private:
         known_told_ = now;
         send("dmvi:known", "{\"n\":" + std::to_string(known()) + ",\"all\":" + std::to_string(styles_.size()) + ",\"here\":" + (here ? "1" : "0") + "}");
     }
-    void big(Game&) {
+    void big(double now) {
         const bool own = pick_ >= 0 && styles_[size_t(pick_)].keys.known();
         if (pick_ >= 0) {
             // Not written down yet, but it is on the car: what is drawn there is it.
@@ -236,7 +307,7 @@ private:
         looks_.starts = starts;
         looks_.folder = folder;
         std::string json;
-        if (looks_.tick(log, json)) send("dmvi:look", json);
+        if (looks_.tick(now, log, json)) send("dmvi:look", json);
     }
     void small_ones(double now, bool screen) {
         if (job_ && job_->done.load(std::memory_order_acquire)) {
@@ -281,7 +352,7 @@ private:
         }
         // A sheet is handed over whole, once all its plates are drawn. One that the full
         // screen shows stays as it is: changing pictures in use may be what crashed the game.
-        if (job_ || now - uploaded_ < 0.5) return;
+        if (job_ || !screen || now - uploaded_ < 0.5) return;
         for (int n = 0; n < plate_styles::kSheets; ++n) {
             if (!dirty_[n] || sheets_[n].rgba.empty() || (screen && up_[n])) continue;
             uploaded_ = now;

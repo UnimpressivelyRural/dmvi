@@ -28,6 +28,19 @@ inline const char kNames[] =
 #include "style_names.inc"
     ;
 
+// What each plate looks like in GTA VI 1.0.2.1, in the way dmvi-styles.txt has it.
+inline const char kLooks[] =
+#include "style_looks.inc"
+    ;
+inline std::string_view built_in = kLooks; // the tests take it out
+
+// The shop's own number for a plate, not the one its twin in traffic has.
+inline bool is_known(uint32_t item) {
+    char b[10];
+    std::snprintf(b, sizeof b, "%08X ", item);
+    return built_in.find(b) != built_in.npos;
+}
+
 struct Keys {
     uint64_t back = 0, letters = 0, relief = 0;
     uint32_t word = 0;
@@ -45,9 +58,12 @@ struct Style {
 
 // ---- names and groups ----
 
-// The plates the shop sells under "Standard" (from a logged visit), in its order.
-constexpr uint32_t kStandard[] = {0xF6F10845, 0x65BFE5E1, 0x6FC679EE, 0x2D08D0F8, 0x403F7765, 0x7A19EB1D,
-                                  0x362A596F, 0x484CFDB4, 0x51E510E0, 0xB5873D43, 0x618C954F, 0x9349F8C9};
+// The plates the shop sells, in its order (from logged visits): Standard, School, Sport, Wildlife.
+constexpr uint32_t kShop[] = {
+    0xF6F10845, 0x65BFE5E1, 0x6FC679EE, 0x2D08D0F8, 0x403F7765, 0x7A19EB1D, 0x362A596F, 0x484CFDB4, 0x51E510E0, 0xB5873D43, 0x618C954F, 0x9349F8C9,
+    0x189AEAF6, 0x19692DE9, 0x64C963BD, 0x422647BD, 0x5A687841, 0x646B0C56, 0x2E799837, 0xD6EFCA98, 0xE8AE6E15, 0xB3D70467,
+    0x8BDD183C, 0x7420B620, 0x17BE2B92, 0x5F97D291, 0x04D63CF1, 0xBFDAE213, 0x128EECD0,
+    0x1AD504F5, 0x99064486, 0x4CC9B4C5, 0x1C4F25A0, 0xC8035EE2, 0x5FFA152C, 0x515EC512, 0x10AC7437, 0x42E5A5DD};
 
 inline const char* group_by_name(std::string_view n) {
     const auto has = [&](std::initializer_list<const char*> words) {
@@ -94,7 +110,7 @@ inline int group_order(const std::string& g) {
 // Most plates are there twice: one the shop sells, one that traffic wears. The known shop
 // plates tell which is which: by category if that differs, else by the order they are in.
 inline void drop_twins(std::vector<Style>& all) {
-    const auto sold = [](const Style& s) { return s.listed || std::find(std::begin(kStandard), std::end(kStandard), s.item) != std::end(kStandard); };
+    const auto sold = [](const Style& s) { return s.listed || std::find(std::begin(kShop), std::end(kShop), s.item) != std::end(kShop) || is_known(s.item); };
     std::vector<uint32_t> traffic, shop;
     std::map<std::string, std::vector<size_t>> by_name;
     for (size_t i = 0; i < all.size(); ++i) by_name[all[i].name].push_back(i);
@@ -139,7 +155,7 @@ inline std::vector<int> merge_same(std::vector<Style>& all, std::vector<Style>& 
     return to;
 }
 inline void sort(std::vector<Style>& all) {
-    const auto place = [](const Style& s) { return std::find(std::begin(kStandard), std::end(kStandard), s.item) - std::begin(kStandard); };
+    const auto place = [](const Style& s) { return std::find(std::begin(kShop), std::end(kShop), s.item) - std::begin(kShop); };
     std::stable_sort(all.begin(), all.end(), [&](const Style& a, const Style& b) {
         const int ga = group_order(a.group), gb = group_order(b.group);
         if (ga != gb) return ga < gb;
@@ -191,16 +207,18 @@ inline std::string to_text(const std::vector<Style>& all) {
     }
     return out;
 }
-inline void from_text(std::string_view text, std::vector<Style>& all) {
+// By number, or by name: a plate the shop sells looks like its twin in traffic.
+inline void from_text(std::string_view text, std::vector<Style>& all, bool by_name = false) {
     for (size_t a = 0; a < text.size();) {
         const size_t e = std::min(text.find('\n', a), text.size());
         const std::string l(text.substr(a, e - a));
         a = e + 1;
         unsigned item, word;
         unsigned long long back, letters, relief;
-        if (std::sscanf(l.c_str(), "%8x %16llx %16llx %16llx %8x", &item, &back, &letters, &relief, &word) != 5 || back == 0) continue;
+        int named = 0;
+        if (std::sscanf(l.c_str(), "%8x %16llx %16llx %16llx %8x %n", &item, &back, &letters, &relief, &word, &named) != 5 || back == 0) continue;
         for (Style& s : all)
-            if (s.item == item) s.keys = {back, letters, relief, word};
+            if (by_name ? named > 0 && s.name == l.c_str() + named : s.item == item) s.keys = {back, letters, relief, word};
     }
 }
 
@@ -255,8 +273,7 @@ inline DWORD WINAPI thumb_thread(void* p) {
 
 // What the tick can do with the car.
 struct Car {
-    virtual uint32_t current() = 0;                     // the style on it
-    virtual void put(uint32_t old, uint32_t item) = 0;  // swaps styles, as the shop does
+    virtual uint32_t current() = 0; // the style on it
     virtual ~Car() = default;
 };
 

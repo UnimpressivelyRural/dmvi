@@ -1,3 +1,4 @@
+#pragma once
 #define VISE_NATIVE_TRACER_API_VERSION 1u
 
 enum vise_native_trace_source {

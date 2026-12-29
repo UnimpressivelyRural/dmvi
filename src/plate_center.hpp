@@ -43,10 +43,12 @@ inline bool readable(uint64_t at, size_t n) {
     }
     return true;
 }
+// Copied by Windows, so a wrong address is a plain "no". (Asking what memory is there first
+// takes milliseconds in a game this big.)
 template <class T> bool get(uint64_t at, T& out) {
-    if (!readable(at, sizeof out)) return false;
-    std::memcpy(&out, reinterpret_cast<const void*>(at), sizeof out);
-    return true;
+    SIZE_T n = 0;
+    return at >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at), &out, sizeof out, &n) != 0 &&
+           n == sizeof out;
 }
 
 inline std::string hex(const void* bytes, size_t n) {

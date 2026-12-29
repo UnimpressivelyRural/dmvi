@@ -18,6 +18,9 @@ V="$PWD/../VISE" ./build.sh
 | `plate_center.hpp`, `letter_strip.hpp` | Centring of plates with an odd number of letters |
 | `plate_styles.hpp`, `plate_counter.hpp` | Finding, sorting and previewing the plate styles |
 | `plate_look.hpp` | The big preview |
+| `shop_buy.hpp`, `wallet.hpp` | Buying a style through the shop, and seeing that it was paid |
+| `game_hints.hpp` | Hides the game's own button hints while DMVI is open |
+| `style_looks.inc` | Which pictures each of the 38 plates uses, as numbers |
 | `pad_hook.hpp`, `game_input_find.cpp` | Keeps the shop from reacting while you type |
 | `letter-sheet/` | Rust library that reads the plate pictures from your own game files |
 | `make_assets.py` | Makes `ui_font.inc` and `style_names.inc` |

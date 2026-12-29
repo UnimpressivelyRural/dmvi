@@ -1,10 +1,11 @@
 DMVI uses:
 
 - VISE (github.com/letilav0/VISE, MIT): the plugin interface, the plate text calls, how the game makes a
-  picture, and letter-sheet/src/bcpack, its copy of bcpack-rs.
+  picture, how the parts of its screen are laid out, and letter-sheet/src/bcpack, its copy of bcpack-rs.
 - bcpack-rs by Ahmet Dedeler (github.com/Ahmet-Dedeler/bcpack-rs, MIT or Apache 2.0): reads the game's
   texture pools. Its own notices are in letter-sheet/.
-- Kerosene (github.com/ACDevkit/Kerosene, MIT): how to keep controller input from the game, and the names
+- Kerosene (github.com/ACDevkit/Kerosene, MIT): how to keep controller input from the game, where the
+  game keeps count of the money, and the names
   of the game's vehicle parts (style_names.inc).
 - Saira Extra Condensed by Omnibus-Type (SIL Open Font License 1.1): the letters of the screen
   (ui_font.inc).

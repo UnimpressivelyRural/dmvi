@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,8 +41,44 @@ inline std::atomic<uint64_t> wanted{0}; // the car's text
 inline Seen seen;
 inline std::atomic<bool> seen_held{false}; // someone is reading or writing `seen`
 
+// Every plate that is drawn, whatever its text, each picture once: for a style that can't
+// be told by the car's own text.
+inline Seen others[12];
+inline std::atomic<uint32_t> others_n{0};
+inline std::atomic<bool> all_wanted{false};
+inline void note_other(const uint8_t* plate, const uint8_t* record) {
+    if (seen_held.exchange(true, std::memory_order_acquire)) return;
+    const uint32_t n = others_n.load(std::memory_order_relaxed);
+    uint32_t i = 0;
+    while (i < n && std::memcmp(others[i].plate + kBackground, plate + kBackground, 8) != 0) ++i;
+    if (i < std::size(others)) {
+        std::memcpy(others[i].plate, plate, kPlateSize);
+        std::memcpy(others[i].record, record, kRecordSize);
+        ++others[i].times;
+        if (i == n) others_n.store(n + 1, std::memory_order_relaxed);
+    }
+    seen_held.store(false, std::memory_order_release);
+}
+inline void look_at_all(bool on) {
+    if (all_wanted.load(std::memory_order_relaxed) == on) return;
+    if (on) {
+        while (seen_held.exchange(true, std::memory_order_acquire)) YieldProcessor();
+        for (Seen& s : others) s = {};
+        others_n.store(0, std::memory_order_relaxed);
+        seen_held.store(false, std::memory_order_release);
+    }
+    all_wanted.store(on, std::memory_order_release);
+}
+inline bool all_seen(std::vector<Seen>& out) {
+    if (seen_held.exchange(true, std::memory_order_acquire)) return false;
+    out.assign(others, others + others_n.load(std::memory_order_relaxed));
+    seen_held.store(false, std::memory_order_release);
+    return true;
+}
+
 inline void note(const uint8_t* plate, const uint8_t* record) {
     if (!watching.load(std::memory_order_relaxed)) return;
+    if (all_wanted.load(std::memory_order_relaxed)) note_other(plate, record);
     if (letter_strip::trim(plate + kCodes).key() != wanted.load(std::memory_order_relaxed)) return;
     if (seen_held.exchange(true, std::memory_order_acquire)) return; // the next one will do
     std::memcpy(seen.plate, plate, kPlateSize);
@@ -204,6 +241,13 @@ inline DWORD WINAPI job_thread(void* p) {
     return 0;
 }
 
+// A picture must not be handed over under a name that the script still draws, or drew a
+// moment ago: VISE throws the old one away at once, and the game may still have to draw it.
+// That is what crashed the game (at +0x4D9F055, on its drawing thread). So a name has to be
+// out of use for this long first, in time and in ticks.
+constexpr double kRest = 0.5;
+constexpr uint64_t kRestTicks = 20;
+
 // Gives VISE a picture for the script to draw. Its key stays the same for a name.
 template <class Log> bool hand_picture(const char* name, const Picture& p, uint64_t& key, Log&& log) {
     using Get = int(VISE_CALL*)(void*, uint32_t);
@@ -233,8 +277,9 @@ public:
         watching.store(true, std::memory_order_release);
     }
     static void rest() { watching.store(false, std::memory_order_release); }
-    // VISE forgets its pictures when a save is loaded, so they are handed over again.
-    void again() { places_ = {}, told_.clear(); }
+    // VISE forgets its pictures when a save is loaded, so they are handed over again. The
+    // script has to have stopped drawing the old ones a while ago (see kRest).
+    void again() { places_ = {}, told_.clear(), on_[0] = on_[1] = nullptr; }
 
     // The style to show, by its number in the list. No pictures known yet: all 0.
     void show(int style, uint64_t back, uint64_t letters, uint32_t word) {
@@ -243,7 +288,10 @@ public:
     }
 
     // Once a tick, on the game's script thread. `json` gets the look when it has changed.
-    template <class Log> bool tick(Log&& log, std::string& json) {
+    template <class Log> bool tick(double now, Log&& log, std::string& json) {
+        ++ticks_;
+        for (Place* p : on_) // what the script draws now
+            if (p != nullptr) p->drawn = now, p->drawn_tick = ticks_;
         if (job_ && job_->done.load(std::memory_order_acquire)) finish(log);
         if (!have_) return false;
         if (!job_) begin();
@@ -256,6 +304,7 @@ public:
             Place* p = &places_[i == 0 ? 0 : kBacks];
             for (Place* q = p; q != p_end(i); ++q)
                 if (q->used < p->used) p = q;
+            if (p->drawn_tick != 0 && (now - p->drawn < kRest || ticks_ - p->drawn_tick < kRestTicks)) return false; // the next ticks
             if (hand_picture(name_of(p).c_str(), sides[i]->picture, p->vise_key, log)) p->key = sides[i]->key, p->used = ++clock_;
             return false;
         }
@@ -268,6 +317,8 @@ public:
                       ink.r, ink.g, ink.b, at[0] ? name_of(at[0]).c_str() : "", at[1] ? name_of(at[1]).c_str() : "");
         if (told_ == b) return false;
         json = told_ = b;
+        on_[0] = at[0];
+        if (at[1] != nullptr) on_[1] = at[1]; // without new letters the script keeps the old ones
         return true;
     }
     void stop() {
@@ -290,10 +341,11 @@ private:
     std::unique_ptr<Job> job_;
     HANDLE thread_ = nullptr;
     // VISE's pictures: the last 10 plates and 3 letter sheets.
-    struct Place { uint64_t key = 0, vise_key = 0, used = 0; };
+    struct Place { uint64_t key = 0, vise_key = 0, used = 0, drawn_tick = 0; double drawn = 0; };
     static constexpr int kBacks = 10, kMasks = 3;
     std::array<Place, kBacks + kMasks> places_{};
-    uint64_t clock_ = 0;
+    uint64_t clock_ = 0, ticks_ = 0;
+    Place* on_[2]{}; // the ones the script was told to draw
     Place* p_end(int i) { return places_.data() + (i == 0 ? kBacks : kBacks + kMasks); }
     Place* place(int i, uint64_t key) {
         for (Place* p = places_.data() + (i == 0 ? 0 : kBacks); p != p_end(i); ++p)

@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in DMVI does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for testing. If the game closed, copy the logs before you start it again, because they start over each time.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Add a screenshot if you can.
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do just before?
+      placeholder: |
+        1. Drove a ... into the mod shop
+        2. Opened DMVI, typed ..., picked the ... plate
+        3. ...
+    validations: { required: true }
+  - type: dropdown
+    id: crash
+    attributes:
+      label: Did the game close or freeze?
+      options: ["No", "It closed", "It froze"]
+    validations: { required: true }
+  - type: input
+    id: dmvi
+    attributes: { label: DMVI version, placeholder: 1.0.0-beta.1 }
+    validations: { required: true }
+  - type: input
+    id: vise
+    attributes: { label: VISE version, placeholder: 1.2.1 }
+    validations: { required: true }
+  - type: input
+    id: controller
+    attributes: { label: Controller or keyboard, placeholder: "DualSense, USB" }
+  - type: input
+    id: screen
+    attributes: { label: Windows version and screen resolution, placeholder: "Windows 11, 2560x1440" }
+  - type: input
+    id: mods
+    attributes: { label: Other mods you run }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Drag in `dmvi-log.txt` (in `plugins`) and `vise.log`. Look through them first, because they can contain folder names from your PC.
+    validations: { required: true }
