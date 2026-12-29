@@ -14,6 +14,10 @@ local BUTTONS = "auto"
 -- The keyboard key that opens the plate text (shown when there is no controller)
 local EDIT_KEY = "T"
 
+-- The same number as in the plugin. When they differ, one of the two files is old.
+local PAIR = 3
+local pair = 0 -- what the plugin says; test 1 and 2 said nothing
+
 local page_open = false
 local plugged = "none" -- what Windows has: "playstation", "other" or "none"
 local shown = "" -- the button shown: "playstation", "xbox" or "keyboard"
@@ -94,9 +98,9 @@ end
 -- a shop is open and shows them after you leave, when they can be out of date.
 local message: string? = nil
 local message_left = 0
-local function say(text: string)
+local function say(text: string, seconds: number?)
     message = text
-    message_left = 3
+    message_left = seconds or 3
 end
 
 -- The keyboard ----------------------------------------------------------------------
@@ -639,6 +643,7 @@ end
 
 vise.events.on("dmvi:page", function(p: any)
     page_open = type(p) == "table" and p.open == true
+    pair = if type(p) == "table" then tonumber(p.pair) or 0 else 0
     if type(p) == "table" and type(p.pad) == "string" then
         plugged = p.pad
     end
@@ -648,7 +653,12 @@ vise.events.on("dmvi:open", function(p: any)
     if type(p) ~= "table" then
         return
     end
-    if p.stolen == true then
+    if pair ~= PAIR then
+        vise.log("dmvi: dmvi.asi and dmvi.luau are from different versions (" .. pair .. " and " .. PAIR .. ")")
+        say(if pair < PAIR
+            then "DMVI: dmvi.asi is an older version. Replace it and restart the game."
+            else "DMVI: dmvi.luau is an older version. Replace it with the new one.", 8)
+    elseif p.stolen == true then
         say("You can't change the plate on a stolen vehicle.")
     elseif not UI.busy() then
         want_open = clean(tostring(p.text or ""))

@@ -228,8 +228,12 @@ void VISE_CALL on_done(void*, vise_str_view_t, vise_str_view_t p) {
 const char* pad_name() {
     return g->pad == pad_hook::Pad::sony ? "playstation" : g->pad == pad_hook::Pad::other ? "other" : "none";
 }
+// Goes up when the plugin and the script change what they tell each other. The script has
+// the same number, and says so when they differ: a changed script is read while the game
+// runs, a plugin only when it starts.
+constexpr int kPair = 3;
 void send_page() {
-    send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\"}");
+    send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\",\"pair\":" + std::to_string(kPair) + "}");
 }
 // Which controller is there, looked up each second on the page so plugging one in or
 // out changes the button shown.
@@ -544,12 +548,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         const vise::Host api(host);
         if (const auto s = api.check(); s != VISE_OK) return s;
         if (g) return VISE_ERR_ALREADY_REGISTERED;
-        if (const auto s = vise::fill_info(info, "dmvi", "2.0-test2", "UnimpressivelyRural"); s != VISE_OK) return s;
+        if (const auto s = vise::fill_info(info, "dmvi", "2.0-test3", "UnimpressivelyRural"); s != VISE_OK) return s;
         g = new State;
         g->host = api;
         g->events.resize(kRing);
         open_file();
-        line("DMVI 2.0 test 2");
+        line("DMVI 2.0 test 3");
         read_centred();
         g->counter.log = [](const std::string& s) { line(s); };
         g->counter.send = [](const char* name, const std::string& json) { send(name, json); };
