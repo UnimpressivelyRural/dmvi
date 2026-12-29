@@ -1,0 +1,232 @@
+// Keeps controller and keyboard input from the game while you type a plate.
+//
+// The game reads its input through GameInput, whatever controller or keyboard
+// tool feeds it. This patches the function tables of the readings it gets, the way
+// Kerosene does (MIT, ACDevkit/Kerosene). The real state is still seen here, so
+// the on-screen keyboard can be used.
+//
+// The patches are only in place while you type. The rest of the time the game's
+// tables are exactly as they were.
+#pragma once
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+
+// The game's own GameInputCreate. The base is the game's image, not the runner's .exe.
+void* find_game_input_create_fn(uint64_t image_base);
+
+namespace pad_hook {
+
+struct Gamepad { uint32_t buttons; float lt, rt, lx, ly, rx, ry; };
+static_assert(sizeof(Gamepad) == 28);
+
+// Slots of IGameInput and IGameInputReading, and the kinds of reading.
+constexpr int kRelease = 2, kCurrentReading = 4, kKeyCount = 14, kKeyState = 15, kGamepadState = 22;
+constexpr uint32_t kKeyboard = 0x10u, kPad = 0x00040000u;
+constexpr uint64_t kHoldMs = 80;
+
+using ReadingFn = int32_t(WINAPI*)(void*, uint32_t, void*, void**);
+using ReleaseFn = uint32_t(WINAPI*)(void*);
+using KeyCountFn = uint32_t(WINAPI*)(void*);
+using KeyStateFn = uint32_t(WINAPI*)(void*, uint32_t, void*);
+using GamepadFn = bool(WINAPI*)(void*, Gamepad*);
+
+inline std::atomic<bool> blocking{false};
+inline std::atomic<uint32_t> pad_reads{0}, key_reads{0}; // answered while blocking, for the log
+inline std::atomic<uint64_t> seen_ms[16]{}; // per XInput button bit: last seen held
+
+// One patched function of one table. Entries are never removed, so a call that is
+// still inside ours after the patch is taken out finds its way.
+struct Patch {
+    std::atomic<void**> table{nullptr};
+    std::atomic<void*> theirs{nullptr};
+    int slot = 0;
+    void* ours = nullptr;
+};
+constexpr int kMax = 16;
+inline Patch patches[kMax];
+inline std::atomic<int> patch_count{0};
+inline std::atomic<uint32_t> strangers{0}; // calls through a table that isn't ours, for the log
+
+// What ours replaced. A tool can hand the game a copy of a table, made while ours was
+// in it: such a call still gets the real function for that slot, never a dead end.
+inline void* original(void* self, int slot) {
+    void** const table = *static_cast<void***>(self);
+    void* any = nullptr;
+    for (int i = patch_count.load(std::memory_order_acquire) - 1; i >= 0; --i) {
+        const Patch& p = patches[i];
+        if (p.slot != slot) continue;
+        if (p.table.load(std::memory_order_relaxed) == table) return p.theirs.load(std::memory_order_acquire);
+        any = p.theirs.load(std::memory_order_acquire);
+    }
+    strangers.fetch_add(1, std::memory_order_relaxed);
+    return any;
+}
+
+// GameInput button bits, in the order of XInput's: up down left right, menu view,
+// L3 R3, LB RB, (two unused), A B X Y.
+constexpr uint32_t kFromGameInput[16] = {0x40, 0x80, 0x100, 0x200, 0x1, 0x2, 0x1000, 0x2000,
+                                         0x400, 0x800, 0, 0, 0x4, 0x8, 0x10, 0x20};
+
+inline void note(const Gamepad& s) {
+    uint32_t b = s.buttons;
+    if (s.ly > 0.6f) b |= 0x40;
+    if (s.ly < -0.6f) b |= 0x80;
+    if (s.lx < -0.6f) b |= 0x100;
+    if (s.lx > 0.6f) b |= 0x200;
+    const uint64_t t = GetTickCount64();
+    for (int i = 0; i < 16; ++i)
+        if (b & kFromGameInput[i]) seen_ms[i].store(t, std::memory_order_relaxed);
+}
+
+// Several devices can take turns answering, so a button counts as held for a
+// moment after it was last seen.
+inline uint32_t held() {
+    const uint64_t t = GetTickCount64();
+    uint32_t b = 0;
+    for (int i = 0; i < 16; ++i) {
+        const uint64_t at = seen_ms[i].load(std::memory_order_relaxed);
+        if (at != 0 && t - at < kHoldMs) b |= 1u << i;
+    }
+    return b;
+}
+
+inline bool WINAPI on_gamepad(void* self, Gamepad* out) {
+    const auto real = reinterpret_cast<GamepadFn>(original(self, kGamepadState));
+    const bool ok = real && real(self, out);
+    if (ok && out) {
+        note(*out);
+        if (blocking.load(std::memory_order_relaxed)) {
+            pad_reads.fetch_add(1, std::memory_order_relaxed);
+            std::memset(out, 0, sizeof *out);
+        }
+    }
+    return ok;
+}
+inline uint32_t WINAPI on_key_count(void* self) {
+    const auto real = reinterpret_cast<KeyCountFn>(original(self, kKeyCount));
+    if (!real) return 0;
+    if (!blocking.load(std::memory_order_relaxed)) return real(self);
+    key_reads.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+inline uint32_t WINAPI on_key_state(void* self, uint32_t n, void* out) {
+    const auto real = reinterpret_cast<KeyStateFn>(original(self, kKeyState));
+    return real && !blocking.load(std::memory_order_relaxed) ? real(self, n, out) : 0u;
+}
+
+inline bool runnable(void* p) {
+    MEMORY_BASIC_INFORMATION m{};
+    return p && VirtualQuery(p, &m, sizeof m) != 0 && m.State == MEM_COMMIT &&
+           (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+
+inline bool patch(void** table, int slot, void* ours) {
+    void* const theirs = table[slot];
+    if (theirs == ours) return true;
+    if (!runnable(theirs)) return false;
+    const int n = patch_count.load();
+    int i = 0;
+    while (i < n && !(patches[i].table.load() == table && patches[i].slot == slot)) ++i;
+    if (i >= kMax) return false;
+    DWORD old = 0;
+    if (!VirtualProtect(table + slot, sizeof(void*), PAGE_READWRITE, &old)) return false;
+    Patch& p = patches[i];
+    p.slot = slot;
+    p.ours = ours;
+    p.table.store(table);
+    p.theirs.store(theirs, std::memory_order_release);
+    if (i == n) patch_count.store(n + 1, std::memory_order_release); // before the game can call ours
+    InterlockedExchangePointer(table + slot, ours);
+    VirtualProtect(table + slot, sizeof(void*), old, &old);
+    return true;
+}
+
+inline void* input = nullptr;
+
+// Asks for the game's input object, once.
+inline bool install(uint64_t image_base) {
+    if (input) return true;
+    using Create = int32_t(WINAPI*)(void**);
+    const auto create = reinterpret_cast<Create>(find_game_input_create_fn(image_base));
+    void* made = nullptr;
+    if (!create || create(&made) < 0 || !made) return false;
+    HMODULE pinned = nullptr; // the game may be inside our functions at any time: never unload
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&on_gamepad), &pinned);
+    input = made; // kept: its tables belong to the module that made it
+    return true;
+}
+
+// Typing starts: takes one reading of each kind and patches its table.
+struct Taken { bool pad, keys; };
+inline Taken block() {
+    if (!input) return {false, false};
+    blocking.store(true);
+    const auto read = reinterpret_cast<ReadingFn>((*static_cast<void***>(input))[kCurrentReading]);
+    const auto take = [&](uint32_t kind, auto&& apply) {
+        void* r = nullptr;
+        if (read(input, kind, nullptr, &r) < 0 || !r) return false;
+        void** const table = *static_cast<void***>(r);
+        const bool ok = apply(table);
+        reinterpret_cast<ReleaseFn>(table[kRelease])(r);
+        return ok;
+    };
+    Taken t{};
+    t.pad = take(kPad, [](void** v) { return patch(v, kGamepadState, reinterpret_cast<void*>(&on_gamepad)); });
+    t.keys = take(kKeyboard, [](void** v) {
+        const bool state = patch(v, kKeyState, reinterpret_cast<void*>(&on_key_state));
+        return patch(v, kKeyCount, reinterpret_cast<void*>(&on_key_count)) && state;
+    });
+    return t;
+}
+
+// Typing is over: puts the tables back. False: another tool patched on top of ours,
+// which then only passes calls on.
+inline bool unblock() {
+    blocking.store(false);
+    bool clean = true;
+    for (int i = patch_count.load() - 1; i >= 0; --i) {
+        Patch& p = patches[i];
+        void** const at = p.table.load() + p.slot;
+        if (*at == p.theirs.load()) continue;
+        DWORD old = 0;
+        if (*at != p.ours || !VirtualProtect(at, sizeof(void*), PAGE_READWRITE, &old)) {
+            clean = false;
+            continue;
+        }
+        InterlockedCompareExchangePointer(at, p.theirs.load(), p.ours);
+        VirtualProtect(at, sizeof(void*), old, &old);
+    }
+    return clean;
+}
+
+// The controllers Windows has: a PlayStation one, any other one, or none.
+enum class Pad { none, other, sony };
+inline Pad connected_pad() {
+    const HMODULE user = GetModuleHandleW(L"user32.dll");
+    using List = UINT(WINAPI*)(RAWINPUTDEVICELIST*, UINT*, UINT);
+    using Info = UINT(WINAPI*)(HANDLE, UINT, void*, UINT*);
+    const auto list = user ? reinterpret_cast<List>(reinterpret_cast<void*>(GetProcAddress(user, "GetRawInputDeviceList"))) : nullptr;
+    const auto info = user ? reinterpret_cast<Info>(reinterpret_cast<void*>(GetProcAddress(user, "GetRawInputDeviceInfoW"))) : nullptr;
+    if (!list || !info) return Pad::none;
+    RAWINPUTDEVICELIST d[256];
+    UINT n = 256;
+    const UINT got = list(d, &n, sizeof d[0]);
+    if (got == static_cast<UINT>(-1)) return Pad::none;
+    Pad found = Pad::none;
+    for (UINT i = 0; i < got; ++i) {
+        RID_DEVICE_INFO x{};
+        x.cbSize = sizeof x;
+        UINT size = sizeof x;
+        if (d[i].dwType != RIM_TYPEHID || info(d[i].hDevice, RIDI_DEVICEINFO, &x, &size) == static_cast<UINT>(-1) ||
+            x.hid.usUsagePage != 1 || (x.hid.usUsage != 5 && x.hid.usUsage != 4))
+            continue;
+        if (x.hid.dwVendorId == 0x054C) return Pad::sony;
+        if (x.hid.usUsage == 5) found = Pad::other; // 4 is a joystick or wheel: no Y to press
+    }
+    return found;
+}
+
+} // namespace pad_hook
