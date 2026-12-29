@@ -204,8 +204,8 @@ bool follow_plates() {
     const bool known = g->image_base != 0 && g->center.game.bind(g->image_base, line);
     g->hooked = known && g->center.hook(g->host);
     say(g->hooked ? "the game's plate drawing is followed"
-                  : known ? "VISE wouldn't let the plate drawing be followed: no centring, no plate preview"
-                          : "the game's plate drawing isn't as expected: no centring, no plate preview");
+                  : known ? "VISE wouldn't let the plate drawing be followed: no centring"
+                          : "the game's plate drawing isn't as expected: no centring");
     return g->hooked;
 }
 void draw_centred(double t) {
@@ -337,7 +337,9 @@ struct ShopCar final : plate_counter::Game {
 };
 
 void run_counter(double t) {
-    if (!follow_plates() || !g->show_styles) return;
+    // The list and its pictures are there without it too: only centring needs it.
+    (void)follow_plates();
+    if (!g->show_styles) return;
     if (t - g->look_checked > 0.5) {
         g->look_checked = t;
         std::array<uint8_t, letter_strip::kBoxes> codes;
@@ -728,12 +730,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         const vise::Host api(host);
         if (const auto s = api.check(); s != VISE_OK) return s;
         if (g) return VISE_ERR_ALREADY_REGISTERED;
-        if (const auto s = vise::fill_info(info, "dmvi", "1.0.0-beta.1", "UnimpressivelyRural"); s != VISE_OK) return s;
+        if (const auto s = vise::fill_info(info, "dmvi", "1.0.0-beta.2", "UnimpressivelyRural"); s != VISE_OK) return s;
         g = new State;
         g->host = api;
         g->events.resize(kRing);
         open_file();
-        line("DMVI 1.0.0-beta.1");
+        line("DMVI 1.0.0-beta.2");
         read_centred();
         g->counter.log = [](const std::string& s) { line(s); };
         g->hints.log = g->counter.log;

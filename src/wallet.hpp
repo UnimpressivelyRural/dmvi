@@ -15,7 +15,7 @@ inline Balance cash = nullptr, bank = nullptr;
 
 inline bool find(uint64_t image) {
     const auto is = [&](uint32_t rva, const uint8_t* b, size_t n) {
-        return plate_center::readable(image + rva, n) && std::memcmp(reinterpret_cast<const void*>(image + rva), b, n) == 0;
+        return plate_center::same_code(image + rva, b, n);
     };
     if (image == 0 || !is(kCash, kCashIs, sizeof kCashIs) || !is(kBank, kBankIs, sizeof kBankIs)) return false;
     cash = reinterpret_cast<Balance>(image + kCash);

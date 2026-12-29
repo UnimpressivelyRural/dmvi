@@ -65,7 +65,7 @@ public:
     void attach(const vise::Host& host, uint64_t image) {
         base_ = image;
         const auto is = [&](uint64_t rva, const uint8_t* b, size_t n) {
-            return plate_center::readable(base_ + rva, n) && std::memcmp(reinterpret_cast<const void*>(base_ + rva), b, n) == 0;
+            return base_ != 0 && plate_center::same_code(base_ + rva, b, n);
         };
         const auto sig = [&](const Sig& s) { return is(s.rva, s.bytes, s.len); };
         if (base_ != 0 && is(kSetVisible, kSetVisibleIs, sizeof kSetVisibleIs) && sig(plate_center::kLock) && sig(plate_center::kUnlock)) {

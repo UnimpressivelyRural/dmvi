@@ -51,6 +51,36 @@ template <class T> bool get(uint64_t at, T& out) {
            n == sizeof out;
 }
 
+// Whether the game's function at `at` is the one these are the first bytes of.
+//
+// LMB (larp-more-better) puts a jump of its own over the first five bytes of some functions
+// and leaves the rest alone: to `jmp [pointer]` and ten times CC, and from there to its own
+// version. Calling the function still works then, so that is fine too when everything after
+// the jump is as it should be. (How to tell is from VISE, MIT.)
+inline bool lmb_jump(uint64_t at) {
+    uint8_t jump[5], stub[16], first = 0;
+    int32_t d = 0;
+    uint64_t to = 0;
+    if (!get(at, jump) || jump[0] != 0xE9) return false;
+    std::memcpy(&d, jump + 1, 4);
+    const uint64_t s = at + 5 + static_cast<uint64_t>(static_cast<int64_t>(d));
+    if (!get(s, stub) || stub[0] != 0xFF || stub[1] != 0x25) return false;
+    for (int i = 6; i < 16; ++i)
+        if (stub[i] != 0xCC) return false;
+    std::memcpy(&d, stub + 2, 4);
+    const uint64_t pointer = s + 6 + static_cast<uint64_t>(static_cast<int64_t>(d));
+    if (pointer % 8 != 0 || !get(pointer, to) || to == at || to == s || !get(to, first)) return false;
+    MEMORY_BASIC_INFORMATION m{};
+    return VirtualQuery(reinterpret_cast<void*>(to), &m, sizeof m) != 0 && m.State == MEM_COMMIT &&
+           (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+inline bool same_code(uint64_t at, const uint8_t* bytes, size_t n) {
+    if (!readable(at, n)) return false;
+    const auto* is = reinterpret_cast<const uint8_t*>(at);
+    if (std::memcmp(is, bytes, n) == 0) return true;
+    return n >= 13 && std::memcmp(is + 5, bytes + 5, n - 5) == 0 && lmb_jump(at);
+}
+
 inline std::string hex(const void* bytes, size_t n) {
     std::string out;
     char b[4];
@@ -189,11 +219,12 @@ struct Game {
             uint8_t is[16]{};
             const bool there = readable(base + s.rva, s.len);
             if (there) std::memcpy(is, reinterpret_cast<void*>(base + s.rva), s.len);
-            const bool ok = there && std::memcmp(is, s.bytes, s.len) == 0;
+            const bool ok = there && same_code(base + s.rva, s.bytes, s.len);
             if (ok) f = reinterpret_cast<F>(base + s.rva);
             char b[48];
             std::snprintf(b, sizeof b, "the game's code at %07X starts with ", s.rva);
             if (!ok) log(b + hex(is, s.len));
+            else if (is[0] == 0xE9) log(b + hex(is, 5) + ", a jump of the runner: fine");
             return ok;
         };
         Describe* describe = nullptr;

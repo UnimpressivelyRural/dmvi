@@ -24,6 +24,9 @@ Type your own license plate in GTA VI, on any of the game's plate styles, right 
 > [!NOTE]
 > **This is a beta.** It works on the PC it was made on, and now it needs other people's. If something breaks, [tell us](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose).
 
+> [!WARNING]
+> **Tested on Larp-More-Better and Vodka-Continued only,** in their latest versions as of December 29, 2026. Other runners, and older or newer versions of these two, may not work. The same download is for both.
+
 ## Features
 
 * **Type anything**, up to 8 letters, numbers and spaces.
@@ -86,6 +89,7 @@ This is for single-player, offline play.
 
 ## Known limitations
 
+* Tested only on Larp-More-Better and Vodka-Continued, in their latest versions as of December 29, 2026.
 * Tested on one PC: Windows 11, a DualShock 4 over Bluetooth, a 1920x1080 screen. DualSense and Xbox controllers and other screen shapes are untested.
 * Letters, numbers and spaces only. The game's plate lettering has no symbols.
 * Plates can only be changed in a mod shop.
@@ -99,6 +103,7 @@ This is for single-player, offline play.
 | No button on the plates page | Check that `dmvi.asi` is in `plugins`, `dmvi.luau` is in `scripts`, and that `dmvi-log.txt` appeared next to the plugin. |
 | "dmvi.asi is an older version", or "dmvi.luau is" | The two files are from different downloads. Replace both, then restart the game. |
 | "The shop didn't sell that plate" | Check that you have enough money. If you do, report it with the name of the plate. |
+| No plate styles on Larp-More-Better | Update to 1.0.0-beta.2 or newer. |
 | Letters are off-centre, or the big plate stays blank | Remove other plate mods. Check that the game is build 1.0.2.1. |
 | The game closes | [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) with the logs **before you start the game again**. The log starts over each time. |
 
