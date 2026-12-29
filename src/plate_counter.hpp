@@ -45,16 +45,12 @@ public:
         sent_ = told_ = 0;
         font_up_ = false;
         for (bool& d : dirty_) d = true;
-        fitting_.again();
-        said_.clear();
+        known_told_ = -1;
+        for (bool& u : up_) u = false;
         pick_ = -1;
-        screen_ = false;
     }
-    // The page closed or the car went. `car` is null when it is no longer there.
-    void closed(plate_styles::Car* car) {
-        if (car != nullptr) fitting_.stop(*car);
-        plate_look::Looks::rest();
-    }
+    // The page closed or the car went.
+    void closed() { plate_look::Looks::rest(); }
     void pick(int i) {
         if (i >= 0 && i < static_cast<int>(styles_.size())) pick_ = i;
     }
@@ -63,9 +59,8 @@ public:
         pick_ = index_of(car.current());
         return pick_;
     }
-    // Leaves the car with the style it had, and gives the one that was chosen, or 0.
-    uint32_t finish(plate_styles::Car& car, int chosen) {
-        fitting_.stop(car);
+    // The style that was chosen, or 0.
+    uint32_t chosen_item(int chosen) const {
         return chosen >= 0 && chosen < static_cast<int>(styles_.size()) ? styles_[size_t(chosen)].item : 0;
     }
     std::string name_of(uint32_t item) const {
@@ -90,7 +85,6 @@ public:
         if (plate_look::look_at(seen) && seen.times != 0) {
             on_plate_ = {seen.at<uint64_t>(plate_look::kBackground), seen.at<uint64_t>(plate_look::kLetters),
                          seen.at<uint64_t>(plate_look::kBackRelief), seen.at<uint32_t>(plate_look::kWord)};
-            if (seen.times != times_) learn(seen);
             times_ = seen.times;
         }
         if (!font_up_) {
@@ -110,34 +104,21 @@ public:
             send("dmvi:style", "{\"i\":" + std::to_string(sent_) + ",\"name\":\"" + name + "\",\"group\":\"" + s.group + "\"}");
             if (sent_ + 1 == styles_.size()) send("dmvi:on", "{\"i\":" + std::to_string(index_of(car.current())) + "}");
         }
-        // Trying styles on, only behind the full screen.
-        if (screen && !styles_.empty()) {
-            const size_t before = known();
-            fitting_.tick(now, car, styles_, std::max(pick_, 0), on_plate_, times_, log);
-            if (known() != before) unsaved_ = true;
-        } else if (screen_ && !screen) {
-            fitting_.stop(car);
+        if (!screen) {
+            const int on = index_of(car.current());
+            learn(now, on);
+            pick_ = on;
         }
-        screen_ = screen;
-        if (unsaved_ && !fitting_.busy()) {
+        if (unsaved_) { // at once, so nothing is lost whatever happens next
             unsaved_ = false;
             std::vector<Style> all = styles_;
             all.insert(all.end(), doubles_.begin(), doubles_.end());
             save(plate_styles::to_text(all));
             log("looks of " + std::to_string(known()) + " of " + std::to_string(styles_.size()) + " styles known");
         }
-        // Browsing in the shop tells what a style looks like as well.
-        if (!screen && !fitting_.busy()) {
-            const int on = index_of(car.current());
-            if (on != on_car_ || !on_plate_.same(steady_)) on_car_ = on, steady_ = on_plate_, since_ = now;
-            else if (on >= 0 && now - since_ > 1.5 && on_plate_.known() && !styles_[size_t(on)].keys.known()) {
-                styles_[size_t(on)].keys = on_plate_;
-                unsaved_ = true;
-            }
-            if (pick_ < 0 || !screen) pick_ = on;
-        }
+        tell_known();
         big(car);
-        small_ones(now);
+        small_ones(now, screen);
     }
     void stop() {
         looks_.stop();
@@ -150,24 +131,23 @@ public:
 
 private:
     plate_styles::Finder finder_;
-    plate_styles::Fitting fitting_;
     plate_look::Looks looks_;
     std::vector<Style> styles_;
     std::vector<uint32_t> listed_;
     int stage_ = 0, pick_ = -1, on_car_ = -1;
     size_t sent_ = 0, told_ = 0;
     Keys on_plate_, steady_;
-    uint32_t times_ = 0;
+    uint32_t times_ = 0, times_then_ = 0;
+    int known_told_ = -1;
+    bool moved_ = false, up_[plate_styles::kSheets]{};
     double since_ = 0, uploaded_ = -10;
-    bool font_up_ = false, unsaved_ = false, screen_ = false;
+    bool font_up_ = false, unsaved_ = false;
     Picture font_, sheets_[plate_styles::kSheets];
     uint64_t font_key_ = 0, sheet_key_[plate_styles::kSheets]{};
     bool dirty_[plate_styles::kSheets]{};
     std::vector<int> cells_; // which style is on each place of the sheets
     std::unique_ptr<plate_styles::ThumbJob> job_;
     HANDLE thread_ = nullptr;
-    std::vector<uint64_t> learned_;
-    std::string said_;
 
     static std::string hex(uint64_t v) {
         char b[24];
@@ -222,19 +202,33 @@ private:
             log("   " + s.name);
         }
     }
-    // For learning where each style puts its letters, and their colour.
-    void learn(const plate_look::Seen& seen) {
-        if (std::find(learned_.begin(), learned_.end(), on_plate_.back) != learned_.end() || learned_.size() >= 200) return;
-        learned_.push_back(on_plate_.back);
-        log("plate " + plate_center::hex(seen.plate, sizeof seen.plate));
-        uint8_t font[0x100];
-        if (learned_.size() < 12 && plate_center::get(seen.at<uint64_t>(plate_look::kFont), font)) log("font " + plate_center::hex(font, sizeof font));
+    // Browsing in the shop tells what a style looks like. The plate is drawn anew a moment
+    // after the car has the style, so its pictures have to change and then stay a while.
+    void learn(double now, int on) {
+        if (on != on_car_) on_car_ = on, moved_ = !on_plate_.same(steady_), steady_ = on_plate_, since_ = now, times_then_ = times_;
+        else if (!on_plate_.same(steady_)) moved_ = true, steady_ = on_plate_, since_ = now, times_then_ = times_;
+        if (on < 0 || !on_plate_.known() || times_ == times_then_ || styles_[size_t(on)].keys.known()) return;
+        const bool taken = std::any_of(styles_.begin(), styles_.end(), [&](const Style& s) {
+            return s.name != styles_[size_t(on)].name && s.keys.same(on_plate_); });
+        if (taken && !moved_) return; // still the plate before this one
+        if (now - since_ < (moved_ && !taken ? 0.5 : 2.5)) return;
+        styles_[size_t(on)].keys = on_plate_;
+        unsaved_ = true;
+        log("learned " + styles_[size_t(on)].name);
+    }
+    // For the count on the shop page.
+    void tell_known() {
+        const bool here = on_car_ >= 0 && styles_[size_t(on_car_)].keys.known();
+        const int now = static_cast<int>(known()) * 2 + here;
+        if (now == known_told_ || styles_.empty()) return;
+        known_told_ = now;
+        send("dmvi:known", "{\"n\":" + std::to_string(known()) + ",\"all\":" + std::to_string(styles_.size()) + ",\"here\":" + (here ? "1" : "0") + "}");
     }
     void big(Game&) {
         const bool own = pick_ >= 0 && styles_[size_t(pick_)].keys.known();
         if (pick_ >= 0) {
             // Not written down yet, but it is on the car: what is drawn there is it.
-            const Keys k = own ? styles_[size_t(pick_)].keys : pick_ == on_car_ && !fitting_.busy() ? on_plate_ : Keys{};
+            const Keys k = own ? styles_[size_t(pick_)].keys : pick_ == on_car_ ? on_plate_ : Keys{};
             looks_.show(pick_, k.back, k.letters, k.word);
         } else { // a style that isn't on the list: as it is on the car
             looks_.show(-1, on_plate_.back, on_plate_.letters, on_plate_.word);
@@ -244,7 +238,7 @@ private:
         std::string json;
         if (looks_.tick(log, json)) send("dmvi:look", json);
     }
-    void small_ones(double now) {
+    void small_ones(double now, bool screen) {
         if (job_ && job_->done.load(std::memory_order_acquire)) {
             if (thread_ != nullptr) CloseHandle(thread_);
             thread_ = nullptr;
@@ -285,13 +279,15 @@ private:
                 if (thread_ == nullptr) plate_styles::thumb_thread(job_.get());
             }
         }
-        // A sheet is 8 MB, so not more than twice a second.
-        if (now - uploaded_ < 0.5) return;
+        // A sheet is handed over whole, once all its plates are drawn. One that the full
+        // screen shows stays as it is: changing pictures in use may be what crashed the game.
+        if (job_ || now - uploaded_ < 0.5) return;
         for (int n = 0; n < plate_styles::kSheets; ++n) {
-            if (!dirty_[n] || sheets_[n].rgba.empty()) continue;
+            if (!dirty_[n] || sheets_[n].rgba.empty() || (screen && up_[n])) continue;
             uploaded_ = now;
             if (!plate_look::hand_picture(n == 0 ? "dmvi_small1" : "dmvi_small2", sheets_[n], sheet_key_[n], log)) return;
             dirty_[n] = false;
+            up_[n] = true;
             std::string list;
             for (size_t c = size_t(n) * plate_styles::kPerSheet; c < cells_.size() && c < size_t(n + 1) * plate_styles::kPerSheet; ++c)
                 list += (list.empty() ? "" : ",") + std::to_string(cells_[c]);

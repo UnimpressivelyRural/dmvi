@@ -15,7 +15,7 @@ local BUTTONS = "auto"
 local EDIT_KEY = "T"
 
 -- The same number as in the plugin. When they differ, one of the two files is old.
-local PAIR = 3
+local PAIR = 4
 local pair = 0 -- what the plugin says; test 1 and 2 said nothing
 
 local page_open = false
@@ -405,7 +405,9 @@ local PLATE = { x = 530, y = 70, w = 860, h = 430 }
 local ROW = { x = 410, y = 526, w = 1100, h = 115, n = 6, gap = 12 }
 local KEYS = { y = 663, w = 103.7, h = 58, gap = 7 }
 
--- What each button does, bottom right as the game has it, but in DMVI's letters.
+-- What each button does, under the keys. The game's own hints for the shop page are in the
+-- bottom right corner and are drawn after everything a script can draw.
+local HINTS = { right = 1510, middle = 956 }
 local function button(name: string, key: string, x: number, cy: number): number
     local D = UI.draw
     if shown ~= "keyboard" then
@@ -418,26 +420,26 @@ local function button(name: string, key: string, x: number, cy: number): number
     return w
 end
 local function draw_hints()
-    local x = 1860
+    local x = HINTS.right
     for _, h in ipairs({ { "BACK", "btn_b", "ESC" }, { "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }) do
         if shown == "keyboard" and h[3] == "" then
             continue
         end
-        x -= button(h[2], h[3], x, 1024) + 9
-        x -= words(h[1], x, 1014, 20.6, PURE, "right") + 30
+        x -= button(h[2], h[3], x, HINTS.middle) + 9
+        x -= words(h[1], x, HINTS.middle - 10, 20.6, PURE, "right") + 30
     end
 end
 -- The shoulder buttons go from category to category.
 local function draw_category_hint()
     if shown ~= "keyboard" and style_count > 0 then
         local D = UI.draw
-        local x = 60
+        local x = ROW.x
         for _, name in ipairs(if sony then { "L1", "R1" } else { "LB", "RB" }) do
-            D.round_rect(x, 1009, 42, 30, 9, PURE)
-            words(name, x + 21, 1017, 14, INKY, "center")
+            D.round_rect(x, HINTS.middle - 15, 42, 30, 9, PURE)
+            words(name, x + 21, HINTS.middle - 7, 14, INKY, "center")
             x += 50
         end
-        words("CATEGORY", x + 1, 1014, 20.6, PURE)
+        words("CATEGORY", x + 1, HINTS.middle - 10, 20.6, PURE)
     end
 end
 
@@ -485,12 +487,12 @@ local function draw_styles(self: any)
         local wide = words(name, 0, 0, 26, PURE, nil, true)
         words(name, 60, 584, 26 * math.min(1, 290 / wide), PURE)
         if small[i] == nil and (look.i ~= i or look.plate == nil) then
-            words("GETTING ITS PICTURE", 60, 622, 14, GREY)
+            words("NO PICTURE YET", 60, 622, 14, GREY)
         end
     end
 end
 
-local function draw_screen(self: any, _on_top: boolean)
+local function draw_screen(self: any)
     local D = UI.draw
     -- letters that are new since the last frame
     local text = self.value
@@ -528,18 +530,6 @@ local function draw_screen(self: any, _on_top: boolean)
     end
     draw_category_hint()
     draw_hints()
-    -- The game draws its own button hints for the shop page after everything else, in the
-    -- same corner. The plugin hides them; this covers what it can't: once more, in the
-    -- latest place in the frame that scripts can draw in (0 to 2 are under the game's
-    -- screens, 3 to 5 over them, 6 to 8 last).
-    if D.state.backend == "game" then
-        local order = "GRAPHICS::SET_SCRIPT_GFX_DRAW_ORDER"
-        if pcall(D.native_call, order, "i32->", 7) then
-            D.rect(1440, 985, W - 1440, H - 985, { 20, 20, 34, 1 })
-            draw_hints()
-            pcall(D.native_call, order, "i32->", 4)
-        end
-    end
 end
 
 local function picture(key: any, name: string): any
@@ -553,8 +543,8 @@ vise.events.on("dmvi:look", function(p: any)
     local i = (tonumber(p.i) or -1) + 1
     look = {
         i = i,
-        plate = picture(p.plate, "dmvi_plate"),
-        letters = picture(p.letters, "dmvi_letters") or look.letters,
+        plate = picture(p.plate, tostring(p.pn)),
+        letters = picture(p.letters, tostring(p.ln)) or look.letters,
         ink = { tonumber(p.r) or 30, tonumber(p.g) or 30, tonumber(p.b) or 34, 1 },
     }
     inks[i] = look.ink
@@ -585,6 +575,15 @@ vise.events.on("dmvi:small", function(p: any)
         small[(tonumber(i) :: number) + 1] = { picture = sheet, cell = cell }
         cell += 1
     end
+end)
+-- How many plates it knows the look of. It learns one when you rest on it in the shop.
+local learned: { n: number, all: number, here: boolean, began: boolean } = { n = 0, all = 0, here = false, began = false }
+vise.events.on("dmvi:known", function(p: any)
+    if type(p) ~= "table" then
+        return
+    end
+    learned.n, learned.all, learned.here = tonumber(p.n) or 0, tonumber(p.all) or 0, tonumber(p.here) == 1
+    learned.began = learned.began or learned.n < learned.all
 end)
 -- The style on the car, once it is known while the screen is open already.
 vise.events.on("dmvi:on", function(p: any)
@@ -895,6 +894,13 @@ local function watch_key(key: string, event: string)
 end
 
 UI.hud(function()
+    if message == nil and page_open and learned.began and not UI.busy() then
+        local text = if learned.n >= learned.all then "DMVI KNOWS ALL " .. learned.all .. " PLATES"
+            else "DMVI KNOWS " .. learned.n .. " OF " .. learned.all .. " PLATES: " .. (if learned.here then "GOT THIS ONE" else "LOOKING...")
+        local w = UI.draw.measure(text, 26, "condensed")
+        UI.draw.round_rect(UI.width() / 2 - w / 2 - 20, 50, w + 40, 48, 8, { 20, 20, 28, 0.85 })
+        UI.draw.text(text, UI.width() / 2, 60, { size = 26, face = "condensed", align = "center" })
+    end
     if message ~= nil and page_open and not UI.busy() then
         local style = { size = 30, face = "condensed", align = "center" }
         local w, h = UI.draw.measure(message, 30, "condensed"), 34

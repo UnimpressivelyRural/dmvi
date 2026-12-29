@@ -67,6 +67,7 @@ struct State {
     std::map<int32_t, bool> hints; // the game's button hints, and whether it shows them
     std::set<int32_t> hints_away;  // the ones hidden behind the full screen
     double hints_checked = -10;
+    bool hints_told = false;
     uint32_t keep = 0, keep_from = 0; // the style chosen here, and the one before it
     double keep_at = -1;
     int keep_left = 0;
@@ -231,7 +232,7 @@ const char* pad_name() {
 // Goes up when the plugin and the script change what they tell each other. The script has
 // the same number, and says so when they differ: a changed script is read while the game
 // runs, a plugin only when it starts.
-constexpr int kPair = 3;
+constexpr int kPair = 4;
 void send_page() {
     send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\",\"pair\":" + std::to_string(kPair) + "}");
 }
@@ -366,8 +367,7 @@ void page_changed(double t) {
         ShopCar car;
         g->show_styles = car.there() && !car.inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle);
     } else {
-        ShopCar car;
-        g->counter.closed(car.there() ? &car : nullptr);
+        g->counter.closed();
         g->keep_at = t + 1.0;
         g->keep_left = 5;
     }
@@ -377,7 +377,7 @@ void write_plate() {
     const std::string text = std::move(g->apply);
     g->apply.clear();
     ShopCar car;
-    const uint32_t style = g->counter.finish(car, g->apply_style), on = car.current();
+    const uint32_t style = g->counter.chosen_item(g->apply_style), on = car.current();
     g->apply_style = -1;
     if (style != 0 && on != 0 && style != on) {
         g->keep_from = on;
@@ -398,6 +398,7 @@ void hide_hints(const vise::game::NativeInvoker& inv, double t, bool away) {
     if (!away && g->hints_away.empty()) return;
     g->hints_checked = t;
     const auto valid = [&](int32_t h) { return inv.call<bool>(kPromptValid, h); };
+    if (away && !std::exchange(g->hints_told, true)) line("the game's button hints seen so far: " + std::to_string(g->hints.size()));
     if (away) {
         const size_t before = g->hints_away.size();
         for (auto it = g->hints.begin(); it != g->hints.end();) {

@@ -234,7 +234,7 @@ public:
     }
     static void rest() { watching.store(false, std::memory_order_release); }
     // VISE forgets its pictures when a save is loaded, so they are handed over again.
-    void again() { up_[0] = up_[1] = 0, told_.clear(); }
+    void again() { places_ = {}, told_.clear(); }
 
     // The style to show, by its number in the list. No pictures known yet: all 0.
     void show(int style, uint64_t back, uint64_t letters, uint32_t word) {
@@ -250,16 +250,22 @@ public:
         const Side* sides[2] = {find(backs_, back_), find(masks_, letters_)};
         if (job_) return false; // the script shows the small picture until then
         for (int i = 0; i < 2; ++i) { // one picture a tick
-            if (sides[i] == nullptr || sides[i]->picture.rgba.empty() || up_[i] == sides[i]->key) continue;
-            if (hand_picture(i == 0 ? "dmvi_plate" : "dmvi_letters", sides[i]->picture, vise_key_[i], log)) up_[i] = sides[i]->key;
+            if (sides[i] == nullptr || sides[i]->picture.rgba.empty()) continue;
+            if (Place* p = place(i, sides[i]->key)) { p->used = ++clock_; continue; }
+            // The one that was shown the longest ago makes room: never the one on screen.
+            Place* p = &places_[i == 0 ? 0 : kBacks];
+            for (Place* q = p; q != p_end(i); ++q)
+                if (q->used < p->used) p = q;
+            if (hand_picture(name_of(p).c_str(), sides[i]->picture, p->vise_key, log)) p->key = sides[i]->key, p->used = ++clock_;
             return false;
         }
         Color ink = sides[0] != nullptr ? sides[0]->ink : Color{30, 30, 34};
         (void)known_ink(word_, ink);
-        char b[200];
-        const auto key = [&](int i) { return sides[i] != nullptr && !sides[i]->picture.rgba.empty() ? vise_key_[i] : 0; };
-        std::snprintf(b, sizeof b, R"({"i":%d,"plate":"0x%016llX","letters":"0x%016llX","r":%d,"g":%d,"b":%d})", style_,
-                      static_cast<unsigned long long>(key(0)), static_cast<unsigned long long>(key(1)), ink.r, ink.g, ink.b);
+        char b[260];
+        Place* at[2] = {place(0, sides[0] ? sides[0]->key : 0), place(1, sides[1] ? sides[1]->key : 0)};
+        std::snprintf(b, sizeof b, R"({"i":%d,"plate":"0x%016llX","letters":"0x%016llX","r":%d,"g":%d,"b":%d,"pn":"%s","ln":"%s"})", style_,
+                      static_cast<unsigned long long>(at[0] ? at[0]->vise_key : 0), static_cast<unsigned long long>(at[1] ? at[1]->vise_key : 0),
+                      ink.r, ink.g, ink.b, at[0] ? name_of(at[0]).c_str() : "", at[1] ? name_of(at[1]).c_str() : "");
         if (told_ == b) return false;
         json = told_ = b;
         return true;
@@ -283,7 +289,21 @@ private:
     bool have_ = false;
     std::unique_ptr<Job> job_;
     HANDLE thread_ = nullptr;
-    uint64_t up_[2]{}, vise_key_[2]{};
+    // VISE's pictures: the last 10 plates and 3 letter sheets.
+    struct Place { uint64_t key = 0, vise_key = 0, used = 0; };
+    static constexpr int kBacks = 10, kMasks = 3;
+    std::array<Place, kBacks + kMasks> places_{};
+    uint64_t clock_ = 0;
+    Place* p_end(int i) { return places_.data() + (i == 0 ? kBacks : kBacks + kMasks); }
+    Place* place(int i, uint64_t key) {
+        for (Place* p = places_.data() + (i == 0 ? 0 : kBacks); p != p_end(i); ++p)
+            if (key != 0 && p->key == key) return p;
+        return nullptr;
+    }
+    std::string name_of(const Place* p) const {
+        const auto n = p - places_.data();
+        return n < kBacks ? "dmvi_plate" + std::to_string(n) : "dmvi_letters" + std::to_string(n - kBacks);
+    }
     std::string told_;
 
     static const Side* find(const std::vector<Side>& in, uint64_t key) {

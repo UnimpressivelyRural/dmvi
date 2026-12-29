@@ -3,9 +3,9 @@
 //
 // The shop's parts are looked up by number: the known part numbers (style_names.inc) are
 // each asked for their slot, as the shop does, and those in the plate style slot are the
-// styles. Which pictures a style uses is only known once a plate wears it, so the first
-// time each is put on the car for a moment, behind the full screen, and what the game
-// draws is written down in dmvi-styles.txt. After that nothing needs to be tried on.
+// styles. Which pictures a style uses is only known once a plate wears it, so that is
+// written down in dmvi-styles.txt when the shop itself puts one on while you browse. The
+// mod never tries plates on by itself: doing that quickly crashed the game.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -39,7 +39,7 @@ struct Style {
     std::string name, group;
     Keys keys;
     int cell = -1;       // its place on the picture of small plates, -1: not drawn yet
-    bool failed = false; // couldn't be tried on, or its picture couldn't be read
+    bool failed = false; // its picture couldn't be read
     bool listed = false; // the shop itself offers it
 };
 
@@ -258,94 +258,6 @@ struct Car {
     virtual uint32_t current() = 0;                     // the style on it
     virtual void put(uint32_t old, uint32_t item) = 0;  // swaps styles, as the shop does
     virtual ~Car() = default;
-};
-
-// ---- trying styles on ----
-
-// One style at a time: put it on, wait for the plate to be drawn with it, write down what
-// it uses. The style that was on the car goes back at the end, or as soon as it is asked for.
-class Fitting {
-public:
-    bool busy() const { return original_ != 0; }
-    uint32_t original() const { return original_; }
-    // Seen: the keys on the car's plate now, and how many times that was looked at.
-    template <class Log> void tick(double now, Car& car, std::vector<Style>& all, int around, const Keys& on_plate, uint32_t looks, Log&& log) {
-        if (gave_up_) return;
-        if (trying_ >= 0) {
-            Style& s = all[static_cast<size_t>(trying_)];
-            const bool changed = !on_plate.same(before_) && looks != looks_;
-            if (changed && !on_plate.same(last_)) last_ = on_plate, steady_ = now; // may still be settling
-            // No change is what a twin of the style before it looks like.
-            const bool twin = std::any_of(all.begin(), all.end(), [&](const Style& a) { return a.name == s.name && a.keys.known() && a.keys.same(on_plate); });
-            const bool late = now - since_ > (twin ? 0.35 : 0.8);
-            // Pictures another style has too may be that style's, still on its way off. Its twin has them by right.
-            const bool taken = std::any_of(all.begin(), all.end(), [&](const Style& a) { return a.name != s.name && a.keys.same(on_plate); });
-            const bool settled = changed && now - steady_ > 0.05 && (!taken || late);
-            if (!settled && !late) return;
-            // The same pictures as the style before it, or it never got on the car.
-            if (settled) {
-                s.keys = on_plate;
-                misses_ = 0;
-                sure(all);
-            } else if (looks != looks_ && car.current() == s.item) {
-                s.failed = true; // until the plate is seen to change again
-                maybe_.push_back({trying_, on_plate});
-                ++misses_;
-            } else {
-                s.failed = true;
-                ++misses_;
-                log("couldn't try on " + s.name);
-            }
-            trying_ = -1;
-            if (misses_ >= 4) { // the plate isn't being drawn, so nothing can be learned now
-                log("trying on styles stopped: the plate doesn't change");
-                for (Style& a : all) a.failed = a.failed && a.keys.known();
-                maybe_.clear();
-                gave_up_ = true;
-                return stop(car);
-            }
-        }
-        int next = -1;
-        for (int i = 0; i < static_cast<int>(all.size()); ++i)
-            if (!all[size_t(i)].keys.known() && !all[size_t(i)].failed && (next < 0 || std::abs(i - around) < std::abs(next - around))) next = i;
-        if (next < 0) {
-            sure(all);
-            return stop(car);
-        }
-        const uint32_t on = car.current();
-        if (original_ == 0) original_ = on;
-        if (original_ == 0) return void(gave_up_ = true); // a car without a plate style
-        if (on == all[size_t(next)].item) { // it is on already, so what is drawn is it
-            if (on_plate.known()) all[size_t(next)].keys = on_plate;
-            else all[size_t(next)].failed = true;
-            return;
-        }
-        trying_ = next;
-        before_ = last_ = on_plate;
-        looks_ = looks;
-        since_ = steady_ = now;
-        car.put(on, all[size_t(next)].item);
-    }
-    void stop(Car& car) {
-        trying_ = -1;
-        if (original_ == 0) return;
-        const uint32_t on = car.current();
-        if (on != original_) car.put(on, original_);
-        original_ = 0;
-    }
-    void again() { gave_up_ = false; misses_ = 0; }
-
-private:
-    void sure(std::vector<Style>& all) {
-        for (const auto& [i, keys] : maybe_) all[size_t(i)].keys = keys, all[size_t(i)].failed = false;
-        maybe_.clear();
-    }
-    std::vector<std::pair<int, Keys>> maybe_;
-    uint32_t original_ = 0, looks_ = 0;
-    int trying_ = -1, misses_ = 0;
-    bool gave_up_ = false;
-    double since_ = 0, steady_ = 0;
-    Keys before_, last_;
 };
 
 } // namespace plate_styles
