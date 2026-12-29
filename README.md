@@ -43,6 +43,7 @@ Type your own license plate in GTA VI, on any of the game's plate styles, right 
 | The game already running on your PC, **build 1.0.2.1** | This project does not include the game or a way to run it, and cannot help you get either. Use a copy you own. |
 | [VISE](https://github.com/letilav0/VISE) installed in that game | The mod loader. Tested with 1.2.1. |
 | A controller or a keyboard | Either one works. |
+| Other mods | Tested alongside [VI-Stance](https://github.com/embrayage/VI-Stance). |
 
 This is for single-player, offline play.
 
