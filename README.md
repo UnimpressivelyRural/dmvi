@@ -24,7 +24,6 @@ Type your own license plate in GTA VI, on any of the game's plate styles.</p>
 - **Every plate style in the game**, by category, with your text on it before you save.
 - **Properly centred.** The game sets 5 and 7 letter plates half a letter off. DMVI fixes that.
 - **Right in the mod shop.** Open the plates page and press one button. No menu, no hotkey to remember.
-- **Free of charge.** Your plate and its style cost nothing in game.
 - **Controller and keyboard**, with PlayStation or Xbox buttons to match what you're holding.
 
 <!-- To add, before and after: the same 5 letter plate, game on the left, DMVI on the right
@@ -83,7 +82,6 @@ Built with the help of:
 - [VISE](https://github.com/letilav0/VISE) (MIT), which DMVI runs on
 - [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs) (MIT or Apache 2.0), which reads the game's texture files
 - [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), for how to hold back controller input and for part names
-- [VanIty](https://github.com/properrrr/VanIty) by Proper, which showed where the game keeps what a plate looks like. DMVI contains none of its code or artwork
 - [Saira Extra Condensed](https://fonts.google.com/specimen/Saira+Extra+Condensed) (SIL Open Font License 1.1), the lettering of the screen
 
 ## License
