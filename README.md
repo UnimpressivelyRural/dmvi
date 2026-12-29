@@ -32,6 +32,7 @@ Type your own license plate in GTA VI, on any of the game's plate styles, right 
 * **Part of the mod shop.** Open the plates page and press one button. No menu, no hotkey to remember.
 * **Honest prices.** A new plate style costs what the shop charges. Changing only the text is free.
 * **Controller and keyboard**, with PlayStation or Xbox buttons to match what you're holding.
+* **Plays well with [VI-Stance](https://github.com/embrayage/VI-Stance).** Tested together, so you can run both. DMVI doesn't need it.
 
 <p align="center"><img src="docs/centred.jpg" alt="Two five letter plates in the game: off to the left without DMVI, in the middle with it" width="100%"></p>
 
@@ -43,7 +44,6 @@ Type your own license plate in GTA VI, on any of the game's plate styles, right 
 | The game already running on your PC, **build 1.0.2.1** | This project does not include the game or a way to run it, and cannot help you get either. Use a copy you own. |
 | [VISE](https://github.com/letilav0/VISE) installed in that game | The mod loader. Tested with 1.2.1. |
 | A controller or a keyboard | Either one works. |
-| Other mods | Tested alongside [VI-Stance](https://github.com/embrayage/VI-Stance). |
 
 This is for single-player, offline play.
 
