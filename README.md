@@ -51,7 +51,9 @@ GTA VI has 94 plate styles. Its shops sell 38. The other 56 are in the game too,
 
 DMVI puts all 56 on the same screen, on a page called **Extra**. They're free.
 
-<p align="center"><img src="docs/extra-plates.jpg" alt="We Are Not Alone, one of the extra plates, with its neighbours in the row below" width="100%"></p>
+<p align="center"><img src="docs/extra-plates.gif" alt="Ten of the extra plates in the DMVI menu, one after the other, from San Andreas and Liberty City to We Are Not Alone" width="100%"></p>
+
+<p align="center"><sub>Ten of the 56. DMVI's own menu with the game's plates, put together outside the game. The fades are only in this picture.</sub></p>
 
 | Category | Plates |
 |---|---|
