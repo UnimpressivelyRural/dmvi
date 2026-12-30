@@ -192,7 +192,7 @@ Most useful right now: Xbox controllers, screens that aren't 1920x1080, and othe
 
 ## Build it yourself
 
-See [BUILD.md](BUILD.md). To check what the mod does on your PC, see [SECURITY.md](SECURITY.md).
+From beta 3 on, GitHub builds the downloads from the code on this page and signs where they came from. [BUILD.md](BUILD.md) says how to check that, and how to build it yourself. To check what the mod does on your PC, see [SECURITY.md](SECURITY.md).
 
 ## Credits
 

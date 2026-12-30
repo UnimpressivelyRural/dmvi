@@ -12,6 +12,18 @@ V="$PWD/../VISE" ./build.sh
 
 `V` is the path to the VISE checkout. The result is `src/dmvi.asi`.
 
+## The download itself
+
+`tools/release.sh OUT_DIR` builds the zip from the last commit, on Ubuntu 24.04. It uses fixed versions of everything, so you should get the same files as in the release, byte for byte.
+
+Releases are built by GitHub with that script ([release.yml](.github/workflows/release.yml)), and GitHub signs where they came from. To check a download:
+
+```sh
+gh attestation verify DMVI-1.0.0-beta.3.zip --repo UnimpressivelyRural/dmvi
+```
+
+## What is in `src`
+
 | Part | What it does |
 |---|---|
 | `dmvi.cpp` | The plugin: follows the shop, talks to the script, saves the plate |

@@ -1,0 +1,29 @@
+DMVI 1.0.0-beta.3
+Custom license plates for GTA VI (build 1.0.2.1, with VISE)
+
+INSTALL
+1. Close the game.
+2. Put plugins\dmvi.asi in your plugins folder and scripts\dmvi.luau in your scripts folder.
+   Coming from an older version? Replace both files.
+
+USE
+Drive a car you own into a mod shop, open Cosmetics > Plates and press Triangle, Y or T.
+
+  Shop and extra plates    L3, LS or Tab
+  Front, back or both      R3, RS or Ctrl
+
+The 56 extra plates are free. Shop plates cost what the shop asks.
+
+GOOD TO KNOW
+- Save a plate once with this version, so that DMVI can put it back when the game brings your car
+  back with another text or plate. Two cars of one model with the same plate style can't be told apart.
+- Motorcycles and "For Official Use Only" only have a plate at the back.
+- A few cars have no place for a front plate. There it stays at the back.
+- The seven Dealer plates show no text. The game leaves them blank.
+- Don't run it together with another mod that changes plates.
+
+SOMETHING WRONG?
+Send plugins\dmvi-report.txt. That one file is enough. It holds the last 5 sessions, your runner and
+the names of your other mods. Windows user names are taken out.
+
+https://github.com/UnimpressivelyRural/dmvi

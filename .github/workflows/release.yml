@@ -1,0 +1,41 @@
+# Run by hand: Actions > Build release > Run workflow. Builds DMVI from this source, signs where
+# the files came from, and makes a DRAFT release for the version in src/dmvi.cpp. Nothing is
+# public until you press Publish.
+name: Build release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the compiler
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32
+
+      - name: Build
+        run: tools/release.sh dist
+
+      - name: Sign where the files came from
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: |
+            dist/*.zip
+            /tmp/dmvi-build/zip/plugins/dmvi.asi
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(basename dist/DMVI-*.zip .zip | sed 's/^DMVI-//')
+          case $version in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "v$version" --draft $pre --target "$GITHUB_SHA" \
+            --title "DMVI $version" --notes-file docs/release-notes.md \
+            dist/DMVI-*.zip dist/SHA256SUMS.txt
