@@ -36,6 +36,10 @@ jobs:
         run: |
           version=$(basename dist/DMVI-*.zip .zip | sed 's/^DMVI-//')
           case $version in *-*) pre=--prerelease ;; *) pre= ;; esac
+          # a draft from an earlier run makes way, a published release never does
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "v$version" --yes
+          fi
           gh release create "v$version" --draft $pre --target "$GITHUB_SHA" \
             --title "DMVI $version" --notes-file docs/release-notes.md \
             dist/DMVI-*.zip dist/SHA256SUMS.txt

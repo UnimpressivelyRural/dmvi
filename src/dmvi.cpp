@@ -80,6 +80,9 @@ struct State {
         double at = 0;
         std::string text;
     } turn;
+    struct Again { vise::NativeHandle car; std::string text; double from, at; int step; };
+    std::vector<Again> again;         // texts to write once more
+    bool wrote = false;               // on this visit
     int picked_side = -1, look_side = -1; // for the style in the middle of the screen
     bool look_again = false; // the shop has to put it on once more
     bool in_shop = false;    // the plate page was open, and the car hasn't left since
@@ -573,6 +576,25 @@ void set_side(uint32_t plate, int side) {
     for (uint32_t p : g->counter.twins(plate))
         if (!plate_sides::set(g->vehicle, p, side) && side >= 0) line("this car can't be told where the plate goes");
 }
+// With a plate on both ends, one of them can still be loading when the text is written. It
+// then shows the old text, though the car says the new one. So the text is written again a
+// few times: the game gives it to every piece that is there by then.
+constexpr double kAgain[] = {1.2, 3, 6};
+void say_again(vise::NativeHandle car, const std::string& text) {
+    std::erase_if(g->again, [&](const auto& a) { return a.car == car; });
+    if (g->again.size() < 8) g->again.push_back({car, text, now(), now() + kAgain[0], 0});
+}
+void write_again(double t) {
+    if (g->fit != 0 || g->turn.plate != 0 || g->buyer.paying()) return;
+    const auto a = std::find_if(g->again.begin(), g->again.end(), [&](const auto& x) { return t >= x.at; });
+    if (a == g->again.end()) return;
+    const vise::game::NativeInvoker inv(g->host);
+    const vise::game::Vehicle v(inv, a->car);
+    const bool there = v.valid() && v.exists();
+    if (there) (void)vise::vehicle::set_plate_text(g->host, a->car, a->text.c_str());
+    if (!there || ++a->step >= static_cast<int>(std::size(kAgain))) g->again.erase(a);
+    else a->at = std::max(t + 0.5, a->from + kAgain[a->step]);
+}
 // The game only chooses the pieces when a plate goes on. So another plate goes on for a moment
 // and then this one again. Never no plate at all, and never while you are in the shop with a
 // plate of its own: the shop writes down what it sees, and keeps that.
@@ -609,6 +631,7 @@ void turn_plate(double t) {
         const auto ok = vise::vehicle::set_plate_text(g->host, u.car, u.text.c_str());
         if ((!ok || !*ok) && ++u.tries < 20) return void(u.at = t + 0.1);
         if (!ok || !*ok) line("the game refused the text after that");
+        else say_again(u.car, u.text);
         if (u.car == g->vehicle && g->page.open) g->check_text = u.text, g->check_at = t + 0.5, g->check_left = 3;
         u.plate = 0;
     }
@@ -681,6 +704,7 @@ void page_changed(double t) {
         g->status_looked = t - 0.2; // the page slides in first
         g->steady_since = t;
         g->moved_at = -1;
+        g->wrote = false;
         ShopCar car;
         g->shop_text = plate_text();
         g->text_for = 0;
@@ -696,6 +720,7 @@ void page_changed(double t) {
         g->show_styles = car.there() && !car.inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle);
     } else {
         g->counter.closed();
+        if (std::exchange(g->wrote, false)) say_again(g->vehicle, g->text);
         if (std::exchange(g->put_on, false)) g->tidy_at = t + 2.0;
         g->keep_left = 0;
         if (g->keep != 0) g->keep_until = t + 60, g->keep_at = g->keep_slow = t, g->keep_puts = 0;
@@ -715,6 +740,8 @@ void write_text(const std::string& text, const std::string& more) {
     if (good) {
         centre(text);
         g->text = text;
+        g->wrote = true;
+        say_again(g->vehicle, text);
         if (g->keeper.remember(model_of(g->vehicle), g->mine != 0 ? g->mine : worn_plate(), text)) save_cars();
     }
     send("dmvi:result", std::string("{\"ok\":") + (good ? "true" : "false") + ",\"text\":\"" + text + "\"" + more + "}");
@@ -755,6 +782,7 @@ struct Around final : text_keeper::Game {
     bool write(text_keeper::Id car, const std::string& text) override {
         const auto ok = vise::vehicle::set_plate_text(g->host, handle(car), text.c_str());
         if (ok && *ok && handle(car) == g->vehicle) g->text = text;
+        if (ok && *ok) say_again(handle(car), text);
         return ok && *ok;
     }
     void put(text_keeper::Id car, uint32_t old, uint32_t plate) override {
@@ -1183,6 +1211,7 @@ void VISE_CALL on_tick(void*, double) {
         { const Lap lap{"turning a plate"}; turn_plate(t); }
         { const Lap lap{"keeping a plate on"}; keep_plate(t); }
         { const Lap lap{"the plate after saving"}; check_text(t); }
+        { const Lap lap{"the text once more"}; write_again(t); }
         { const Lap lap{"a second plate"}; tidy(t); }
         { const Lap lap{"cars that come back"}; keep_texts(t); }
         { const Lap lap{"the plates before the shop"}; look_ahead(t); }
