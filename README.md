@@ -51,7 +51,7 @@ GTA VI has 94 plate styles. Its shops sell 38. The other 56 are in the game too,
 
 DMVI puts all 56 on the same screen, on a page called **Extra**. They're free.
 
-<p align="center"><img src="docs/extra.jpg" alt="The Extra page in DMVI, with We Are Not Alone picked" width="100%"></p>
+<p align="center"><img src="docs/extra-plates.jpg" alt="We Are Not Alone, one of the extra plates, with its neighbours in the row below" width="100%"></p>
 
 | Category | Plates |
 |---|---|
@@ -128,10 +128,10 @@ This is for single-player, offline play.
 ## Step 3: Get a plate
 
 1. Drive a car you own into a mod shop and open **Cosmetics > Plates**.
-2. Press **Triangle**, **Y** or **T**. The button is shown next to the plate categories.
+2. Press **Triangle**, **Y** or **T**. Look for **ENTER DMVI** next to the plate categories.
 3. Type your text, pick a style, and press **Save** or **Buy**.
 
-![The game's plates page, with ENTER DMVI next to the categories](docs/shop.jpg)
+![The DMVI menu: the plate preview, shop and extra plates, plate placement, and the keyboard](docs/extra.jpg)
 
 **Save** is free: you have that style already, or it's an extra plate. **Buy** means DMVI buys the style from the shop for you, at the shop's price.
 
