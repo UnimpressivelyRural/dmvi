@@ -2,6 +2,8 @@
 // the car, the pictures, and sending all of that to the script (dmvi.luau).
 #pragma once
 #include <functional>
+#include "part_book.hpp"
+#include "plate_sides.hpp"
 #include "plate_center.hpp"
 #include "plate_styles.hpp"
 #include "shop_buy.hpp"
@@ -66,7 +68,16 @@ public:
     }
     // Which style of the list this is, or its twin that traffic wears. -1: none.
     int find(uint32_t item) const { return item == 0 ? -1 : index_of(item); }
+    // A plate no shop sells, in the size for this vehicle. 0: the style is one of the shop's.
+    uint32_t extra_item(int chosen, bool bike) const {
+        const auto* e = chosen >= 0 && chosen < static_cast<int>(styles_.size()) ? styles_[size_t(chosen)].extra : nullptr;
+        return e == nullptr ? 0 : bike ? e->bike : e->car;
+    }
+    part_book::Book book;
+    uint64_t image = 0; // where the game is
     // Any plate of the game, also the ones that aren't on the list.
+    // The car has a style whose pictures aren't known yet.
+    bool unknown_here() const { return on_car_ >= 0 && !styles_[size_t(on_car_)].keys.known(); }
     bool is_plate(uint32_t item) const { return twins_.contains(item); }
     // Which of the shop's groups it is in and which place it has there.
     shop_buy::Place place(uint32_t item) const {
@@ -77,6 +88,22 @@ public:
         while (first > 0 && styles_[size_t(first) - 1].group == group) --first;
         const int n = plate_styles::group_order(group);
         return {n < 4 ? n : -1, i - first};
+    }
+    // The plate and its twin: the shop puts on either.
+    std::vector<uint32_t> twins(uint32_t item) const {
+        std::vector<uint32_t> all{item};
+        if (const int i = find(item); i >= 0)
+            for (const auto& [id, name] : twins_)
+                if (id != item && index_of(id) == i) all.push_back(id);
+        return all;
+    }
+    // The one beside it in the shop. 0: not one of the shop's.
+    uint32_t neighbour(uint32_t item) const {
+        const int i = find(item);
+        if (i < 0 || place(item).group < 0) return 0;
+        for (const int n : {i + 1, i - 1})
+            if (n >= 0 && n < static_cast<int>(styles_.size()) && place(styles_[size_t(n)].item).group == place(item).group) return styles_[size_t(n)].item;
+        return 0;
     }
     // The style that was chosen, or 0.
     uint32_t chosen_item(int chosen) const {
@@ -89,13 +116,43 @@ public:
         return i < 0 ? b : styles_[size_t(i)].name;
     }
 
+    // Finding the plates takes a few seconds, so it is done while you drive, a little each
+    // tick, and the first visit doesn't wait for it. If the game doesn't give everything yet,
+    // the plate page asks again, as if this never ran. True while there is something left.
+    bool ahead(Game& car) {
+        if (gave_up_) return false;
+        if (stage_ == 0) {
+            if (!finder_.step(40, [&](uint32_t i) { return car.slot_of(i); }, [&](uint32_t i) { return car.category_of(i); })) return true;
+            const auto there = std::count_if(std::begin(plate_styles::kShop), std::end(plate_styles::kShop), [&](uint32_t i) {
+                return std::any_of(finder_.found.begin(), finder_.found.end(), [&](const Style& s) { return s.item == i; }); });
+            const auto extras = std::count_if(std::begin(extra_plates::kAll), std::end(extra_plates::kAll), [&](const extra_plates::Plate& e) { return car.slot_of(e.car) == plate_styles::kSlot; });
+            if (there != std::ssize(plate_styles::kShop) || extras != std::ssize(extra_plates::kAll)) {
+                log("before the shop: only " + std::to_string(there) + " and " + std::to_string(extras) + " plates, the plate page asks again");
+                finder_ = {};
+                gave_up_ = true;
+                return false;
+            }
+            arrange(car);
+            stage_ = 2;
+            return true;
+        }
+        if (book.step()) {
+            if (book.found().empty()) ask_book_ = true;
+            else read_book();
+            log("the plates are ready before the shop");
+        }
+        return !book.done();
+    }
+
     // Once a tick on the plate page. `screen`: the full screen is open.
     void tick(double now, Game& car, bool screen) {
         if (stage_ == 0) {
             if (!finder_.step(250, [&](uint32_t i) { return car.slot_of(i); }, [&](uint32_t i) { return car.category_of(i); })) return;
-            arrange();
+            arrange(car);
             stage_ = 2;
         }
+        if (std::exchange(ask_book_, false)) open_book();
+        if (book.step()) read_book();
         plate_look::Seen seen;
         if (plate_look::look_at(seen) && seen.times != 0) {
             on_plate_ = keys_of(seen);
@@ -103,6 +160,7 @@ public:
         }
         // First of all: with this the script stops drawing every picture it has of us.
         if (told_ == 0) {
+            opened_ = now;
             send("dmvi:styles", "{\"n\":" + std::to_string(styles_.size()) + "}");
             told_ = 1;
             cleared_ = now;
@@ -111,7 +169,7 @@ public:
             const Style& s = styles_[sent_];
             std::string name = s.name;
             std::replace(name.begin(), name.end(), (char)34, (char)39);
-            send("dmvi:style", "{\"i\":" + std::to_string(sent_) + ",\"name\":\"" + name + "\",\"group\":\"" + s.group + "\"}");
+            send("dmvi:style", "{\"i\":" + std::to_string(sent_) + ",\"name\":\"" + name + "\",\"group\":\"" + s.group + "\",\"side\":" + std::to_string(plate_sides::by_itself(s.item)) + (s.extra == nullptr ? "" : s.extra->blank() ? ",\"extra\":1,\"blank\":1" : ",\"extra\":1") + "}");
             if (sent_ + 1 == styles_.size()) send("dmvi:on", "{\"i\":" + std::to_string(index_of(car.current())) + "}");
         }
         if (!screen) {
@@ -124,9 +182,10 @@ public:
             std::vector<Style> all = styles_;
             all.insert(all.end(), doubles_.begin(), doubles_.end());
             save(plate_styles::to_text(all));
-            log("looks of " + std::to_string(known()) + " of " + std::to_string(styles_.size()) + " styles known");
+            log("looks of " + std::to_string(known()) + " of the shop's " + std::to_string(sold()) + " styles known");
         }
         tell_known();
+        draw_small();
         // No picture is handed over until the old ones are surely out of use.
         if (++rested_ < plate_look::kRestTicks || now - cleared_ < plate_look::kRest) return;
         if (!font_up_) {
@@ -152,6 +211,7 @@ private:
     plate_styles::Finder finder_;
     plate_look::Looks looks_;
     std::vector<Style> styles_;
+    bool gave_up_ = false, ask_book_ = false; // what was found before the shop wasn't enough
     int stage_ = 0, pick_ = -1, on_car_ = -1;
     size_t sent_ = 0, told_ = 0;
     uint64_t rested_ = 0; // ticks since the script was told to forget its pictures
@@ -159,6 +219,7 @@ private:
     Keys on_plate_, steady_;
     uint32_t times_ = 0, times_then_ = 0;
     int known_told_ = -1;
+    double opened_ = 0;
     double arrived_ = 0;
     bool noted_ = false;
     bool moved_ = false, up_[plate_styles::kSheets]{};
@@ -177,7 +238,10 @@ private:
         return b;
     }
     size_t known() const {
-        return static_cast<size_t>(std::count_if(styles_.begin(), styles_.end(), [](const Style& s) { return s.keys.known(); }));
+        return static_cast<size_t>(std::count_if(styles_.begin(), styles_.end(), [](const Style& s) { return s.keys.known() && !s.extra; }));
+    }
+    size_t sold() const {
+        return static_cast<size_t>(std::count_if(styles_.begin(), styles_.end(), [](const Style& s) { return !s.extra; }));
     }
     int index_of(uint32_t item) const {
         for (size_t i = 0; i < styles_.size(); ++i)
@@ -200,7 +264,7 @@ private:
         on_car_ = -1;
         log(std::to_string(before - styles_.size()) + " styles left out, the same as another");
     }
-    void arrange() {
+    void arrange(Game& car) {
         styles_ = std::move(finder_.found);
         for (Style& s : styles_) {
             s.listed = plate_styles::is_known(s.item);
@@ -213,6 +277,7 @@ private:
         plate_styles::drop_twins(styles_);
         plate_styles::name_groups(styles_);
         plate_styles::sort(styles_);
+        add_extras(car);
         plate_styles::from_text(plate_styles::built_in, styles_, true);
         plate_styles::from_text(saved, styles_);
         merge();
@@ -224,6 +289,55 @@ private:
             group = s.group;
             log("   " + s.name);
         }
+        open_book();
+    }
+    void open_book() {
+        std::map<uint32_t, part_book::Pictures> have;
+        std::vector<uint32_t> want;
+        for (const Style& s : styles_) {
+            if (s.extra) {
+                want.push_back(s.extra->car);
+                want.push_back(s.extra->bike);
+            } else if (s.keys.known()) have[s.item] = {s.keys.back, s.keys.letters, s.keys.relief};
+        }
+        for (const auto& [item, name] : twins_) // the other size of the shop's plates, for its mark
+            if (!have.contains(item) && !extra_plates::find(item)) want.push_back(item);
+        book = {};
+        book.log = log;
+        if (!want.empty()) book.open(image, std::move(have), std::move(want));
+    }
+    // The plates no shop sells come after the shop's, each asked for its slot first.
+    void add_extras(Game& car) {
+        size_t n = 0;
+        for (const auto& e : extra_plates::kAll) {
+            if (car.slot_of(e.car) != plate_styles::kSlot || twins_.contains(e.car)) continue;
+            Style s;
+            s.item = e.car;
+            s.name = e.name;
+            s.group = e.group;
+            s.extra = &e;
+            styles_.push_back(std::move(s));
+            twins_[e.car] = twins_[e.bike] = e.name;
+            ++n;
+        }
+        log(std::to_string(n) + " of " + std::to_string(std::size(extra_plates::kAll)) + " plates that no shop sells are in the game");
+    }
+    void read_book() {
+        size_t n = 0, closed = 0;
+        for (Style& s : styles_) {
+            if (!s.extra) continue;
+            closed += book.marked(s.item) == 0;
+            const auto at = book.found().find(s.item);
+            if (s.keys.known() || at == book.found().end()) continue;
+            Keys k{at->second.back, at->second.letters, at->second.relief, 0};
+            // A dealer's sign has no text, so its picture is in the place of the letters.
+            if (s.extra->blank() && !plate_styles::sound(k)) k = {k.letters, 0, 0, 0};
+            if (!plate_styles::sound(k)) continue;
+            s.keys = k;
+            ++n;
+        }
+        log("pictures for " + std::to_string(n) + " more plates; the game's calls refuse " + std::to_string(closed) + " of them as they are");
+        unsaved_ = unsaved_ || n != 0;
     }
     // Browsing in the shop tells what a style looks like. The plate is drawn anew a moment
     // after the car has the style, so its pictures have to change and then stay a while.
@@ -293,7 +407,7 @@ private:
         const int now = static_cast<int>(known()) * 2 + here;
         if (now == known_told_ || styles_.empty()) return;
         known_told_ = now;
-        send("dmvi:known", "{\"n\":" + std::to_string(known()) + ",\"all\":" + std::to_string(styles_.size()) + ",\"here\":" + (here ? "1" : "0") + "}");
+        send("dmvi:known", "{\"n\":" + std::to_string(known()) + ",\"all\":" + std::to_string(sold()) + ",\"here\":" + (here ? "1" : "0") + "}");
     }
     void big(double now) {
         const bool own = pick_ >= 0 && styles_[size_t(pick_)].keys.known();
@@ -309,7 +423,8 @@ private:
         std::string json;
         if (looks_.tick(now, log, json)) send("dmvi:look", json);
     }
-    void small_ones(double now, bool screen) {
+    // Reads and draws the small plates. Nothing of it is on the screen yet.
+    void draw_small() {
         if (job_ && job_->done.load(std::memory_order_acquire)) {
             if (thread_ != nullptr) CloseHandle(thread_);
             thread_ = nullptr;
@@ -350,11 +465,17 @@ private:
                 if (thread_ == nullptr) plate_styles::thumb_thread(job_.get());
             }
         }
+    }
+    void small_ones(double now, bool screen) {
         // A sheet is handed over whole, once all its plates are drawn. One that the full
         // screen shows stays as it is: changing pictures in use may be what crashed the game.
-        if (job_ || !screen || now - uploaded_ < 0.5) return;
+        // So first all plates have to be known, also those from the game's part list.
+        // A sheet with no place left is done, whatever comes after it.
+        const bool all = !job_ && (book.done() || now - opened_ >= 6);
+        if (!screen || now - uploaded_ < 0.5) return;
         for (int n = 0; n < plate_styles::kSheets; ++n) {
             if (!dirty_[n] || sheets_[n].rgba.empty() || (screen && up_[n])) continue;
+            if (!all && cells_.size() < size_t(n + 1) * plate_styles::kPerSheet) continue;
             uploaded_ = now;
             if (!plate_look::hand_picture(n == 0 ? "dmvi_small1" : "dmvi_small2", sheets_[n], sheet_key_[n], log)) return;
             dirty_[n] = false;

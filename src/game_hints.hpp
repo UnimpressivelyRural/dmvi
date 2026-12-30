@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,8 @@ struct Held {
 };
 inline Held held[kMaxHeld];
 
+inline std::atomic<bool> every{false}; // also the calls that change nothing: they lead to trees not known yet
+
 inline uint64_t detour(uint64_t part, uint8_t on) {
     if (part == 0) return original(part, on);
     for (Held& h : held)
@@ -52,7 +55,7 @@ inline uint64_t detour(uint64_t part, uint8_t on) {
             h.wanted.store(on != 0, std::memory_order_relaxed);
             return 0;
         }
-    if (*reinterpret_cast<const volatile uint8_t*>(part + kVisible) != on)
+    if (every.load(std::memory_order_relaxed) || *reinterpret_cast<const volatile uint8_t*>(part + kVisible) != on)
         ring[head.fetch_add(1, std::memory_order_relaxed) % kRing].store(part, std::memory_order_relaxed);
     return original(part, on);
 }
@@ -88,10 +91,10 @@ public:
         if (!hooked_) return;
         const uint32_t h = head.load(std::memory_order_relaxed);
         if (h - tail_ > kRing) tail_ = h - kRing;
-        for (int n = 0; n < 24 && tail_ != h; ++tail_) {
+        for (int n = 0, most = quiet_ ? 150 : 24; n < most && tail_ != h; ++tail_) {
             const uint64_t part = ring[tail_ % kRing].load(std::memory_order_relaxed);
             double& last = climbed_[part];
-            if (last != 0 && now - last < 5) continue;
+            if (last != 0 && now - last < (quiet_ ? 1 : 5)) continue;
             last = now + 0.001;
             climb(part, now);
             ++n;
@@ -144,19 +147,58 @@ public:
         if (free == 0) log("the game's hints weren't found:" + about_);
         corner(free == 1);
     }
+    // While the shop is paid it asks "Buy and change?" over everything. What comes up from now
+    // on is hidden too.
+    void quiet(bool on) {
+        if (on == quiet_) return;
+        quiet_ = on;
+        before_.clear();
+        for (const auto& [at, changed] : tops_)
+            if (top(at) && part_.visible == 1) before_.insert(at);
+        every.store(on, std::memory_order_relaxed);
+        if (!on) give_back(true);
+    }
+    // The shop didn't take the answer: perhaps it only does while the question can be seen.
+    void reveal() {
+        if (!quiet_) return;
+        give_back(true);
+        quiet_ = false;
+        every.store(false, std::memory_order_relaxed);
+        log("the shop's question may be seen");
+    }
+    // Every tick, after `follow`.
+    void watch() {
+        if (!hooked_ || !quiet_) return;
+        for (const auto& [at, changed] : tops_) {
+            if (before_.contains(at) || !top(at) || part_.visible != 1) continue;
+            const auto free = std::find_if(std::begin(held), std::end(held), [](const Held& h) { return h.part.load() == 0; });
+            if (free == std::end(held)) return;
+            free->wanted.store(1);
+            free->part.store(at);
+            asks_.push_back(at);
+            set(at, false);
+            log("the shop's question is out of the way: " + std::to_string(part_.count) + " parts");
+        }
+    }
     void show() {
         if (!hiding_) return;
         hiding_ = false;
+        give_back(false);
+    }
+
+private:
+    void give_back(bool asks_only) {
         for (Held& h : held) {
+            // The question stays away until the shop is done, also when the screen closes first.
+            if (asks_only != (std::find(asks_.begin(), asks_.end(), h.part.load()) != asks_.end())) continue;
             const uint64_t at = h.part.exchange(0);
             if (at == 0) continue;
             const bool there = top(at) && part_.visible == 0, wanted = h.wanted.load() != 0;
             if (there && wanted) set(at, true);
-            log(std::string("the game's hints ") + (!there ? "are gone" : wanted ? "are back" : "stay away, as the game wants"));
+            log(std::string(asks_only ? "the shop's question " : "the game's hints ") + (!there ? "are gone" : wanted ? "are back" : "stay away, as the game wants"));
         }
+        if (asks_only) asks_.clear();
     }
-
-private:
     struct Part {
         uint64_t type = 0, parent = 0, children = 0;
         float x = 0, y = 0, w = 0, h = 0;
@@ -265,7 +307,9 @@ private:
     void (*lock_)(void*) = nullptr;
     void (*unlock_)(void*) = nullptr;
     vise_handle_t hook_{};
-    bool hooked_ = false, hiding_ = false;
+    bool hooked_ = false, hiding_ = false, quiet_ = false;
+    std::vector<uint64_t> asks_;
+    std::set<uint64_t> before_; // trees that were on the screen before
     uint32_t tail_ = 0;
     int told_ = -1;
     double began_ = 0, looked_ = -10;

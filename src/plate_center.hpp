@@ -19,8 +19,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "fresh_size.hpp"
 #include "letter_sheet.h"
 #include "letter_strip.hpp"
+#include "text_keeper.hpp"
 
 namespace plate_look { inline void note(const uint8_t* plate, const uint8_t* record); } // plate_look.hpp
 
@@ -74,11 +76,35 @@ inline bool lmb_jump(uint64_t at) {
     return VirtualQuery(reinterpret_cast<void*>(to), &m, sizeof m) != 0 && m.State == MEM_COMMIT &&
            (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
+// Tequila puts its jump over whole instructions and fills what is left of them with CC. What
+// comes after that has to be the game's, at least three bytes of it, and the jump has to go to
+// code outside the game's function.
+inline bool runs(uint64_t at) {
+    MEMORY_BASIC_INFORMATION m{};
+    return VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m) != 0 && m.State == MEM_COMMIT &&
+           (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+inline bool filled_jump(uint64_t at, const uint8_t* bytes, size_t n) {
+    const auto* is = reinterpret_cast<const uint8_t*>(at);
+    if (n < 9 || is[0] != 0xE9) return false;
+    size_t k = 5;
+    while (k < n && is[k] == 0xCC) ++k;
+    if (k == 5 || n - k < 3 || std::memcmp(is + k, bytes + k, n - k) != 0) return false;
+    int32_t d = 0;
+    std::memcpy(&d, is + 1, 4);
+    const uint64_t to = at + 5 + static_cast<uint64_t>(static_cast<int64_t>(d));
+    uint8_t first[6];
+    if ((to >= at && to < at + n) || !get(to, first) || !runs(to)) return false;
+    if (first[0] != 0xFF || first[1] != 0x25) return first[0] != 0xCC && first[0] != 0x00;
+    std::memcpy(&d, first + 2, 4); // on from there through a pointer
+    uint64_t end = 0;
+    return get(to + 6 + static_cast<uint64_t>(static_cast<int64_t>(d)), end) && end != at && end != to && runs(end);
+}
 inline bool same_code(uint64_t at, const uint8_t* bytes, size_t n) {
     if (!readable(at, n)) return false;
     const auto* is = reinterpret_cast<const uint8_t*>(at);
     if (std::memcmp(is, bytes, n) == 0) return true;
-    return n >= 13 && std::memcmp(is + 5, bytes + 5, n - 5) == 0 && lmb_jump(at);
+    return (n >= 13 && std::memcmp(is + 5, bytes + 5, n - 5) == 0 && lmb_jump(at)) || filled_jump(at, bytes, n);
 }
 
 inline std::string hex(const void* bytes, size_t n) {
@@ -153,6 +179,7 @@ inline void detour(void* plate, uint8_t* record) {
     if (plate == nullptr || record == nullptr) return;
     const auto* p = static_cast<const uint8_t*>(plate);
     plate_look::note(p, record);
+    text_keeper::see(p + kPlateCodes);
     const uint32_t n = wanted_count.load(std::memory_order_acquire);
     if (n == 0) return;
     uint8_t codes[8];
@@ -276,6 +303,7 @@ struct Job {
     Source source;
     bool read_source = false;
     std::vector<uint8_t>* strip[2]{};
+    fresh_size::Size size[2]{}; // of the strips: never the same twice
     std::atomic<bool> done{false};
 
     letter_strip::Sheet sheet(int i) const {
@@ -284,7 +312,7 @@ struct Job {
     void run() {
         if (read_source) {
             const uint64_t keys[2] = {source.letters, source.relief};
-            constexpr uint32_t widest[2] = {1024, 512}; // our sheets have one size only, so not finer than needed
+            constexpr uint32_t widest[2] = {1024, 512}; // our sheets hold one size of the letters only, so not finer than needed
             std::vector<char> said(4096);
             letter_sheet_load(starts.data(), starts.size(), keys, widest, source.picture, 2, said.data(), said.size());
             note += said.data();
@@ -306,7 +334,9 @@ struct Job {
         if (!source.rows.usable) return;
         const letter_strip::Text text = letter_strip::trim(reinterpret_cast<const uint8_t*>(&plate.plate_codes));
         for (int i = 0; i < 2; ++i) {
-            strip[i] = new std::vector<uint8_t>(letter_strip::make(sheet(i), source.rows, text));
+            const letter_strip::Sheet from = sheet(i);
+            size[i] = fresh_size::take(from.width, from.height);
+            strip[i] = new std::vector<uint8_t>(fresh_size::resized(letter_strip::make(from, source.rows, text).data(), from.width, from.height, size[i]));
             if (source.picture[i].is_signed) // read as 0..255, the game's is -127..127
                 for (uint8_t& v : *strip[i]) v = static_cast<uint8_t>(static_cast<int8_t>((v * 254 + 127) / 255 - 127));
         }
@@ -419,8 +449,7 @@ private:
         }
         if (!game.can_create()) return; // the game isn't up yet
         const int i = step_ - 1;
-        made_[i] = game.make(static_cast<int>(j.source.picture[i].width), static_cast<int>(j.source.picture[i].height),
-                             picture_format(j.source.picture[i]), j.strip[i]->data());
+        made_[i] = game.make(j.size[i].width, j.size[i].height, picture_format(j.source.picture[i]), j.strip[i]->data());
         if (made_[i] == 0) return publish(false, "the game refused the new sheet", log);
         if (++step_ <= 2) return; // the other one next tick
         Swap& s = swaps[swap_count.load()];
@@ -429,7 +458,9 @@ private:
             return publish(false, "the new sheet has no place in the picture list", log);
         if (crossed_) std::swap(s.letters_index, s.relief_index);
         log("ours: " + about[0] + ", " + about[1]);
-        publish(true, "sheet ready at " + std::to_string(s.letters_index) + " and " + std::to_string(s.relief_index), log);
+        publish(true, "sheet ready at " + std::to_string(s.letters_index) + " and " + std::to_string(s.relief_index) + ", " +
+                          std::to_string(j.size[0].width) + " x " + std::to_string(j.size[0].height) + " and " + std::to_string(j.size[1].width) + " x " +
+                          std::to_string(j.size[1].height), log);
     }
 
     // Which of the record's two pictures is the letters and which the relief.

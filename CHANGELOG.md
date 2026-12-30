@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0-beta.3
+
+* New: plate placement. The game gives you no say in where your plate goes, and none of the plates its shops sell comes with a front plate. Now you choose with R3, RS or Ctrl: front, back or both.
+* New: 56 plate styles that no shop sells, free, as real plates: Traffic, Official, Service, Causes, Brands and Dealer. L3, LS or Tab switches between them and the shop's.
+* New: when the game brings your car back with "BOB RU" on it, DMVI puts your text back.
+* New: `dmvi-report.txt` replaces `dmvi-log.txt`. It is the one file to send when something goes wrong, and it keeps the last 5 sessions.
+* The row of styles stops at its first and last style, and a bar under it shows how far you are.
+* Fixed: with Kerosene installed, one press could skip several styles or categories.
+* Fixed: on newer versions of Vodka-Continued, plates could show a piece of another picture, the big preview could show another plate, and the shop could react to your buttons while you typed.
+* Fixed: the shop's own "Buy and change?" question could show up over DMVI while it was buying a plate. Buying is a little faster too.
+* The first open in a session shows its plates sooner: DMVI finds them while you drive.
+* The plate page no longer stutters.
+
 ## 1.0.0-beta.2
 
 Proper compatibility with Larp-More-Better.

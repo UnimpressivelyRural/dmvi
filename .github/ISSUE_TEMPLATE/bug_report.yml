@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for testing. If the game closed, copy the logs before you start it again, because they start over each time.
+      value: Thanks for testing. Everything DMVI knows about the problem is in one file, `dmvi-report.txt`, in your `plugins` folder.
   - type: textarea
     id: what
     attributes:
@@ -28,11 +28,11 @@ body:
     validations: { required: true }
   - type: input
     id: dmvi
-    attributes: { label: DMVI version, placeholder: 1.0.0-beta.2 }
+    attributes: { label: DMVI version, placeholder: 1.0.0-beta.3 }
     validations: { required: true }
   - type: input
     id: vise
-    attributes: { label: VISE version, placeholder: 1.2.1 }
+    attributes: { label: VISE version, placeholder: 1.2.2 }
     validations: { required: true }
   - type: input
     id: controller
@@ -46,6 +46,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs
-      description: Drag in `dmvi-log.txt` (in `plugins`) and `vise.log`. Look through them first, because they can contain folder names from your PC.
+      label: Report file
+      description: Drag in `dmvi-report.txt`, from the `plugins` folder. Look through it first. It lists your other mods and the plates you wrote.
     validations: { required: true }

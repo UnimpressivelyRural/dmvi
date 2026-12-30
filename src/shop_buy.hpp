@@ -40,6 +40,8 @@ public:
     std::function<void(uint32_t button, double seconds)> press;
     std::function<bool()> pressing, stuck; // still busy with a press; the game doesn't read the controller
     std::function<Place(uint32_t item)> place;
+    // What the game asks is hidden behind this screen. If it doesn't take the answer like that, it is shown.
+    std::function<void()> reveal = [] {};
     // Whether two parts are the same plate. The game has most plates twice, and for some of
     // them (Ambrosia Copperheads) the shop puts the other one on the car.
     std::function<bool(uint32_t, uint32_t)> same = [](uint32_t a, uint32_t b) { return a == b; };
@@ -53,11 +55,18 @@ public:
 
     bool busy() const { return step_ != Step::idle && buying_; } // buying
     bool following() const { return step_ != Step::idle && !buying_; }
+    // To this neighbour of the plate and back, so that the shop puts the plate on once more.
+    void again(double now, uint32_t neighbour) {
+        if (step_ == Step::idle || neighbour == 0 || paying()) return;
+        const uint32_t goal = want();
+        aim(now, neighbour);
+        after_ = goal;
+    }
     // Nothing left to do: the shop shows the plate it was led to.
-    bool there() const { return following() && step_ == Step::look && same(worn_, want_); }
+    bool there() const { return following() && after_ == 0 && step_ == Step::look && same(worn_, want_); }
     bool paying() const { return step_ == Step::pay || step_ == Step::settle; }
     int64_t paid() const { return paid_; }
-    uint32_t want() const { return want_; }
+    uint32_t want() const { return after_ != 0 ? after_ : want_; }
 
     // `applied`: the number the status word has for the plate that is yours already.
     // `worn`, `since`: the plate on the car and since when, if that is known.
@@ -102,8 +111,10 @@ public:
                 if (paid_ > 0) return over(End::bought); // the money is gone, so it is yours
                 sold_at_ = now;
                 step_ = Step::settle;
-            } else if (now - pressed_ > (tries_ == 1 ? 1.2 : 2.5)) {
-                if (tries_ == 1) buy(now); // perhaps the press was missed
+            } else if (now - pressed_ > (tries_ == 1 ? 0.4 : tries_ == 2 ? 1.0 : 2.5)) {
+                // On a car that has a text of its own, the shop asks "Buy and change?". The second press says yes.
+                if (tries_ == 1) buy(now);
+                else if (tries_ == 2) reveal(), buy(now);
                 // Without a word or an amount to go by, the presses are all there is.
                 else if (s.status == 0 && s.money < 0) return over(End::bought);
                 else return over(End::not_sold);
@@ -129,12 +140,14 @@ private:
         worn_ = before_ = 0;
         first_ = true;
         turn_ = misses_ = presses_ = tries_ = 0;
+        after_ = 0;
         visits_.clear();
         paid_ = 0;
     }
     void aim(double now, uint32_t want) {
         if (want != want_) turn_ = 0;
         want_ = want;
+        after_ = 0;
         began_ = now;
         misses_ = presses_ = 0;
         visits_.clear();
@@ -146,7 +159,7 @@ private:
     bool sold(const Sees& s) const {
         return (s.status != 0 && s.status == applied_) || (money_ >= 0 && s.money >= 0 && s.money < money_);
     }
-    // One press buys it (seen in the game). On a plate that is yours it does nothing.
+    // On a plate that is yours already it does nothing.
     void buy(double now) {
         ++tries_;
         pressed_ = now;
@@ -206,6 +219,10 @@ private:
     End look(double now, const Sees& s) {
         const double on = now - since_;
         if (same(s.worn, want_)) {
+            if (after_ != 0) {
+                if (on >= 0.12) aim(now, after_);
+                return End::none;
+            }
             if (!buying_) return End::none; // only led here
             if (on < 0.12 || now - pressed_ < kSure) return End::none;
             if (s.status != 0 && s.status == applied_) { // it is yours already
@@ -245,7 +262,7 @@ private:
     }
 
     Step step_ = Step::idle;
-    uint32_t want_ = 0, applied_ = 0, worn_ = 0, before_ = 0;
+    uint32_t want_ = 0, after_ = 0, applied_ = 0, worn_ = 0, before_ = 0;
     double began_ = 0, since_ = 0, pressed_ = -10, sold_at_ = 0;
     bool first_ = true, buying_ = false;
     int turn_ = 0, last_ = 1, misses_ = 0, presses_ = 0, tries_ = 0, group_ = -2;

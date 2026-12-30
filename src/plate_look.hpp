@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "fresh_size.hpp"
 #include "letter_sheet.h"
 #include "letter_strip.hpp"
 
@@ -248,7 +249,8 @@ inline DWORD WINAPI job_thread(void* p) {
 constexpr double kRest = 0.5;
 constexpr uint64_t kRestTicks = 20;
 
-// Gives VISE a picture for the script to draw. Its key stays the same for a name.
+// Gives VISE a picture for the script to draw, in a size of its own (fresh_size.hpp). Its
+// key stays the same for a name. The script draws it by shares, so it needs no word of that.
 template <class Log> bool hand_picture(const char* name, const Picture& p, uint64_t& key, Log&& log) {
     using Get = int(VISE_CALL*)(void*, uint32_t);
     const HMODULE core = GetModuleHandleW(L"vise_core.dll");
@@ -258,9 +260,14 @@ template <class Log> bool hand_picture(const char* name, const Picture& p, uint6
     std::memset(static_cast<void*>(&api), 0, sizeof api);
     constexpr size_t need = offsetof(vise_gameui_api_v1, picture_rgba) + sizeof api.picture_rgba;
     const bool there = get != nullptr && get(&api, sizeof api) != 0 && api.size >= need && api.picture_rgba != nullptr;
-    const vise_status_t did = there ? api.picture_rgba(api.ctx, name, static_cast<uint32_t>(p.width), static_cast<uint32_t>(p.height),
-                                                       p.rgba.data(), p.rgba.size(), &key)
-                                    : VISE_ERR_NOT_SUPPORTED;
+    vise_status_t did = VISE_ERR_NOT_SUPPORTED;
+    if (there) {
+        const fresh_size::Size size = fresh_size::take(p.width, p.height);
+        const std::vector<uint8_t> pixels = fresh_size::resized(p.rgba.data(), p.width, p.height, size);
+        did = api.picture_rgba(api.ctx, name, static_cast<uint32_t>(size.width), static_cast<uint32_t>(size.height), pixels.data(), pixels.size(), &key);
+        if (did == VISE_OK) log(std::string("picture ") + name + ": " + std::to_string(size.width) + " x " + std::to_string(size.height));
+        else fresh_size::give_back(size);
+    }
     if (did == VISE_OK) return true;
     if (!told) log(there ? "VISE didn't take a picture yet: " + std::to_string(did) : "this VISE takes no pictures: update VISE");
     told = true;

@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "extra_plates.hpp"
 #include "plate_look.hpp"
 
 namespace plate_styles {
@@ -47,6 +48,11 @@ struct Keys {
     bool known() const { return back != 0; }
     bool same(const Keys& o) const { return back == o.back && letters == o.letters && word == o.word; }
 };
+// The game has two sheets of letters for plates. Anything else read out of the part list isn't
+// a plate's pictures: a dealer's sign has only one, so what follows it is something else.
+inline bool sound(const Keys& k) {
+    return k.back >> 48 != 0 && (k.letters == 0 || k.letters == 0xC7E5C681116A9F17 || k.letters == 0xB2F55F10299D90D3);
+}
 struct Style {
     uint32_t item = 0, category = 0;
     std::string name, group;
@@ -54,6 +60,7 @@ struct Style {
     int cell = -1;       // its place on the picture of small plates, -1: not drawn yet
     bool failed = false; // its picture couldn't be read
     bool listed = false; // the shop itself offers it
+    const extra_plates::Plate* extra = nullptr; // no shop sells it: DMVI puts it on
 };
 
 // ---- names and groups ----
@@ -107,7 +114,7 @@ inline int group_order(const std::string& g) {
     return 4;
 }
 
-// Most plates are there twice: one the shop sells, one that traffic wears. The known shop
+// Most plates are there twice: one size for cars, one for motorcycles. The known shop
 // plates tell which is which: by category if that differs, else by the order they are in.
 inline void drop_twins(std::vector<Style>& all) {
     const auto sold = [](const Style& s) { return s.listed || std::find(std::begin(kShop), std::end(kShop), s.item) != std::end(kShop) || is_known(s.item); };
@@ -218,7 +225,7 @@ inline void from_text(std::string_view text, std::vector<Style>& all, bool by_na
         int named = 0;
         if (std::sscanf(l.c_str(), "%8x %16llx %16llx %16llx %8x %n", &item, &back, &letters, &relief, &word, &named) != 5 || back == 0) continue;
         for (Style& s : all)
-            if (by_name ? named > 0 && s.name == l.c_str() + named : s.item == item) s.keys = {back, letters, relief, word};
+            if ((!s.extra || sound({back, letters, relief, word})) && (by_name ? named > 0 && s.name == l.c_str() + named : s.item == item)) s.keys = {back, letters, relief, word};
     }
 }
 

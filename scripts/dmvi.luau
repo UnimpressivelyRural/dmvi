@@ -15,7 +15,7 @@ local BUTTONS = "auto"
 local EDIT_KEY = "T"
 
 -- The same number as in the plugin. When they differ, one of the two files is old.
-local PAIR = 10
+local PAIR = 12
 local pair = 0 -- what the plugin says; test 1 and 2 said nothing
 
 local page_open = false
@@ -27,7 +27,7 @@ local want_open: string? = nil -- opened on the tick, not inside an event
 local want_style = 0
 local mine = 0 -- the style that is on the car for good, 0 when it isn't on the list
 -- After SAVE, until the plugin says how it went: the plate stays on the screen.
-type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean }
+type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean, side: number? }
 local buying: Buying? = nil
 local pad_buttons = 0 -- the controller while typing, as the plugin reads it
 
@@ -128,40 +128,128 @@ local function typing_now(): boolean
     return false
 end
 
--- Every plate style of the game, as the plugin finds them: { name, group }, by group.
-type Style = { name: string, group: string }
+-- Where on the car the plate goes, by the game's own numbers. Until you choose, a plate goes
+-- where the game puts it: most of Leonida's are only for the back.
+local BOTH, FRONT, BACK = 0, 1, 2
+local sides = false -- whether this car and this game let you choose
+local side_now = BACK -- how the car has it
+-- Every plate style of the game, as the plugin finds them, by group. `extra`: no shop sells it,
+-- so it is free. `blank`: the game writes no text on it.
+type Style = { name: string, group: string, extra: boolean, blank: boolean, side: number }
 local styles: { Style } = {}
 local style_count = 0
 local small: { [number]: { picture: any, cell: number } } = {} -- the small pictures, by style
 
+-- The row shows one of two sets: what the shops sell, or the extra plates, which come after
+-- those in the list. Gives the first and the last style of a set.
+local function set_ends(extra: boolean): (number, number)
+    local cut = #styles
+    for i, s in ipairs(styles) do
+        if s.extra then
+            cut = i - 1
+            break
+        end
+    end
+    if extra then
+        return cut + 1, #styles
+    end
+    return 1, cut
+end
+local function has_extras(): boolean
+    return #styles == style_count and styles[style_count] ~= nil and styles[style_count].extra
+end
+local function in_extras(kb: any): boolean
+    return styles[kb.style] ~= nil and styles[kb.style].extra
+end
+-- The row has two ends: it stops there.
 local function pick_style(kb: any, i: number)
     if style_count > 0 and #styles == style_count then
-        kb.style = (i - 1) % style_count + 1
-        kb.picked_t = kb.t
-        vise.events.emit("dmvi:pick", { i = kb.style - 1 })
+        local lo, hi = set_ends(in_extras(kb))
+        i = math.clamp(i, lo, math.max(lo, hi))
+        if i ~= kb.style then
+            kb.style = i
+            kb.picked_t = kb.t
+            vise.events.emit("dmvi:pick", { i = i - 1, side = if sides and kb.side ~= nil then kb.side else -1 })
+        end
     end
 end
--- To the first style of the next group, or of the one before.
+-- To the first style of the next group, or of the one before. Stops at the ends too.
 local function pick_group(kb: any, d: number)
     if style_count == 0 or #styles ~= style_count then
         return
     end
-    local from = math.max(kb.style, 1)
-    local group = styles[from].group
-    local i = from
-    for _ = 1, style_count do
-        i = (i - 1 + d) % style_count + 1
-        if styles[i].group ~= group then
-            break
+    local lo, hi = set_ends(in_extras(kb))
+    local i = math.clamp(kb.style, lo, math.max(lo, hi))
+    local function first_of(n: number): number
+        while n > lo and styles[n - 1].group == styles[n].group do
+            n -= 1
         end
+        return n
     end
-    if d < 0 then -- now at the end of that group
-        group = styles[i].group
-        while i > 1 and styles[i - 1].group == group do
-            i -= 1
+    if d > 0 then
+        local n = i
+        while n < hi and styles[n].group == styles[i].group do
+            n += 1
+        end
+        if styles[n].group ~= styles[i].group then
+            i = n
+        end
+    else
+        i = first_of(i)
+        if i > lo then
+            i = first_of(i - 1)
         end
     end
     pick_style(kb, i)
+end
+-- To the other set, back to where you were in it.
+local function switch_set(kb: any)
+    if not has_extras() then
+        return
+    end
+    local to = not in_extras(kb)
+    local lo, hi = set_ends(to)
+    if hi < lo then
+        return
+    end
+    kb.places = kb.places or {}
+    kb.places[not to] = kb.style
+    local i = math.clamp(kb.places[to] or lo, lo, hi)
+    kb.style, kb.picked_t, kb.first = i, kb.t, nil
+    vise.events.emit("dmvi:pick", { i = i - 1, side = if sides and kb.side ~= nil then kb.side else -1 })
+end
+-- Some runners read the controller themselves, so the plugin can't tell what is pressed.
+-- VISE reads it too.
+local function on_pad(name: string): boolean
+    local ok, down = pcall(vise.input.pad_is_down, name)
+    return ok and down == true
+end
+-- L3 on a controller, Tab on a keyboard. Once for each press.
+local SWITCH_BIT = 0x0040
+local function switch_pressed(kb: any): boolean
+    local function key(name: string): boolean
+        local ok, down = pcall(vise.input.is_down, name)
+        return ok and down == true
+    end
+    local down = bit32.band(pad_buttons, SWITCH_BIT) ~= 0 or on_pad("L3") or (key("TAB") and not key("ALT"))
+    local fresh = down and kb.switch_down == false -- one held since before it opened doesn't count
+    kb.switch_down = down
+    return fresh
+end
+
+-- R3 on a controller, Ctrl on a keyboard: front, back, both.
+local SIDE_BIT = 0x0080
+local function side_pressed(kb: any): boolean
+    local ok, key = pcall(vise.input.is_down, "CTRL")
+    local down = bit32.band(pad_buttons, SIDE_BIT) ~= 0 or on_pad("R3") or (ok and key == true)
+    local fresh = down and kb.side_down == false
+    kb.side_down = down
+    return fresh
+end
+-- What the picked plate will be: what you chose, else as it is now, else as the game has it.
+local function side_of(kb: any): number
+    local style = styles[kb.style]
+    return kb.side or (if style == nil or kb.style == mine then side_now else style.side)
 end
 
 local function plate_keys(kb: any)
@@ -190,6 +278,14 @@ local function plate_keys(kb: any)
     kb.on_styles = false
     local keys_update = kb.update
     kb.update = function(self: any, dt: number): boolean
+        if switch_pressed(self) then
+            switch_set(self)
+        end
+        if side_pressed(self) and sides then
+            local is = side_of(self)
+            self.side = if is == FRONT then BACK elseif is == BACK then BOTH else FRONT
+            vise.events.emit("dmvi:pick", { i = self.style - 1, side = self.side })
+        end
         local pressed = UI.input.pressed
         local move = nil
         for _, a in ipairs({ "tab_left", "tab_right", "up", "down", "left", "right", "accept" }) do
@@ -401,7 +497,9 @@ local function draw_plate(style: number, text: string, x: number, y: number, w: 
     local cx, cy, ch
     local named = styles[style]
     local boxes = named ~= nil and LOWER[named.name] or BOXES
-    if look.letters ~= nil then
+    if named ~= nil and named.blank then
+        return
+    elseif look.letters ~= nil then
         cx, cy, ch = draw_letters(text, x, y, w, h, ages, ink, boxes)
     else
         local wide = words(text, x + w / 2, y + h * (boxes.middle - 0.18), h * 0.36, ink, "center")
@@ -435,7 +533,7 @@ local function button(name: string, key: string, x: number, cy: number): number
 end
 local function draw_hints(style: number)
     local x = hints_at.right
-    local list = { { "BACK", "btn_b", "ESC" }, { if style >= 1 and style ~= mine then "BUY" else "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }
+    local list = { { "BACK", "btn_b", "ESC" }, { if style >= 1 and style ~= mine and not (styles[style] ~= nil and styles[style].extra) then "BUY" else "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }
     if buying ~= nil then
         list = { { "CANCEL", "btn_b", "ESC" } }
     end
@@ -461,20 +559,95 @@ local function draw_category_hint()
     end
 end
 
+-- How far into the row you are. The bar has a part for each category; yours is lighter.
+local function draw_progress(i: number, lo: number, hi: number)
+    local D = UI.draw
+    local count = hi - lo + 1
+    if count < 1 then
+        return
+    end
+    local each, y, from = ROW.w / count, ROW.y + ROW.h + 8, lo
+    while from <= hi do
+        local to = from
+        while to < hi and styles[to + 1].group == styles[from].group do
+            to += 1
+        end
+        local gap = if to < hi then 4 else 0
+        D.rect(ROW.x + (from - lo) * each, y, (to - from + 1) * each - gap, 6, if i >= from and i <= to then EMPTY else BLUE)
+        from = to + 1
+    end
+    if i >= lo and i <= hi then
+        D.rect(ROW.x + (i - lo) * each, y, each - 4, 6, ORANGE)
+    end
+end
+-- Which set the row shows, over the name of the style, and the button for the other one.
+local function draw_sets(self: any)
+    if not has_extras() then
+        return
+    end
+    local D = UI.draw
+    local x, y = 60, 480
+    local key = if shown == "keyboard" then "TAB" elseif sony then "L3" else "LS"
+    D.round_rect(x, y - 5, 42, 30, 9, PURE)
+    words(key, x + 21, y + 3, 14, INKY, "center")
+    x += 60
+    for _, extra in ipairs({ false, true }) do
+        local lo, hi = set_ends(extra)
+        local on = in_extras(self) == extra
+        local count = tostring(hi - lo + 1)
+        local w = words(if extra then "EXTRA" else "SHOP", x, y, 20.6, if on then PURE else GREY) + 8
+        -- how many there are, in a badge, so it doesn't read as part of the name
+        local badge = words(count, 0, 0, 13, PURE, nil, true) + 14
+        D.round_rect(x + w, y - 1, badge, 23, 7, if on then ORANGE else BOX)
+        words(count, x + w + badge / 2, y + 4, 13, PURE, "center")
+        w += badge
+        if on then
+            D.rect(x, y + 30, w, 4, ORANGE)
+        end
+        x += w + 30
+    end
+end
+
+-- Where the plate goes, on the right, with the button for it.
+local function draw_sides(self: any)
+    if not sides then
+        return
+    end
+    local D = UI.draw
+    local x, y = 1600, 550
+    local key = if shown == "keyboard" then "CTRL" elseif sony then "R3" else "RS"
+    D.round_rect(x, y - 5, 42, 30, 9, PURE)
+    words(key, x + 21, y + 3, 14, INKY, "center")
+    words("PLATE PLACEMENT", x + 60, y, 20.6, GREY)
+    y += 42
+    for _, side in ipairs({ { FRONT, "FRONT" }, { BACK, "BACK" }, { BOTH, "BOTH" } }) do
+        local on = side_of(self) == side[1]
+        local w = words(side[2] :: string, x, y, 20.6, if on then PURE else GREY)
+        if on then
+            D.rect(x, y + 30, w, 4, ORANGE)
+        end
+        x += w + 26
+    end
+end
+
 local function draw_styles(self: any)
     local D = UI.draw
     local box = (ROW.w - (ROW.n - 1) * ROW.gap) / ROW.n
     -- the picked style stays in sight, with a neighbour on each side if there is one
     local i = self.style
+    local lo, hi = set_ends(in_extras(self))
     if i >= 1 then
         local first = self.first or i - 3
         first = math.max(math.min(first, i - 1), i - ROW.n + 2)
-        self.first = math.clamp(first, 1, math.max(style_count - ROW.n + 1, 1))
+        self.first = math.clamp(first, lo, math.max(hi - ROW.n + 1, lo))
     end
-    local first = self.first or 1
+    local first = self.first or lo
     for n = 0, ROW.n - 1 do
         local s = first + n
         local x = ROW.x + n * (box + ROW.gap)
+        if style_count > 0 and s > hi then
+            break
+        end
         D.rect(x, ROW.y, box, ROW.h, BOX)
         if s <= style_count and not draw_small(s, x + 12, ROW.y + 20, box - 24, (box - 24) / 2) then
             D.rect(x + 12, ROW.y + 20, box - 24, (box - 24) / 2, EMPTY)
@@ -487,8 +660,16 @@ local function draw_styles(self: any)
         return
     end
     local color = if self.on_styles then ORANGE elseif buying ~= nil then BOX else PURE
-    arrow("left", ROW.x - 28, ROW.y + ROW.h / 2, 32, color)
-    arrow("right", ROW.x + ROW.w + 28, ROW.y + ROW.h / 2, 32, color)
+    -- an arrow only where there is more
+    if i ~= lo then
+        arrow("left", ROW.x - 28, ROW.y + ROW.h / 2, 32, color)
+    end
+    if i < hi then
+        arrow("right", ROW.x + ROW.w + 28, ROW.y + ROW.h / 2, 32, color)
+    end
+    draw_progress(i, lo, hi)
+    draw_sets(self)
+    draw_sides(self)
     -- its name, set like the title at the top
     local style = styles[i]
     if style ~= nil then
@@ -504,8 +685,18 @@ local function draw_styles(self: any)
         local name = string.upper(style.name)
         local wide = words(name, 0, 0, 26, PURE, nil, true)
         words(name, 60, 584, 26 * math.min(1, 290 / wide), PURE)
+        local notes = {}
+        if style.extra then
+            table.insert(notes, "FREE, NOT SOLD IN SHOPS")
+        end
+        if style.blank then
+            table.insert(notes, "SHOWS NO TEXT")
+        end
         if small[i] == nil and (look.i ~= i or look.plate == nil) then
-            words("NO PICTURE YET", 60, 622, 14, GREY)
+            table.insert(notes, "NO PICTURE YET")
+        end
+        for n, note in ipairs(notes) do
+            words(note, 60, 622 + (n - 1) * 22, 14, GREY)
         end
     end
 end
@@ -589,7 +780,7 @@ vise.events.on("dmvi:styles", function(p: any)
 end)
 vise.events.on("dmvi:style", function(p: any)
     if type(p) == "table" and tonumber(p.i) == #styles then
-        table.insert(styles, { name = tostring(p.name), group = tostring(p.group) })
+        table.insert(styles, { name = tostring(p.name), group = tostring(p.group), extra = p.extra == 1, blank = p.blank == 1, side = tonumber(p.side) or BACK })
     end
 end)
 vise.events.on("dmvi:small", function(p: any)
@@ -637,8 +828,10 @@ local function open_keyboard(value: string, style: number)
                 return
             end
             local kb = keyboard
-            buying = { text = text, style = if kb ~= nil then kb.style else 0, t = 0, sure = false, first = if kb ~= nil then kb.first else nil, down = true }
-            vise.events.emit("dmvi:done", { text = text, i = if kb ~= nil then kb.style - 1 else -1 })
+            buying = { text = text, style = if kb ~= nil then kb.style else 0, t = 0, sure = false, first = if kb ~= nil then kb.first else nil, down = true,
+                side = if kb ~= nil then side_of(kb) else nil }
+            vise.events.emit("dmvi:done", { text = text, i = if kb ~= nil then kb.style - 1 else -1,
+                side = if kb ~= nil and sides and kb.side ~= nil then kb.side else -1 })
         end,
     })
     plate_keys(keyboard)
@@ -696,6 +889,7 @@ vise.events.on("dmvi:open", function(p: any)
         want_open = clean(tostring(p.text or ""))
         hints_at = CORNER
         want_style = (tonumber(p.i) or -1) + 1
+        sides, side_now = p.sides == true, tonumber(p.side) or BACK
     end
 end)
 
@@ -724,6 +918,7 @@ local WHY: { [string]: string } = {
     ["cancelled"] = "Cancelled. Nothing was bought.",
     ["not found"] = "DMVI couldn't get to that plate in the shop. Nothing was bought.",
     ["not sold"] = "The shop didn't sell that plate. Do you have enough money?",
+    ["not fitted"] = "The game didn't take that plate. Your old one is still on.",
     ["no controller"] = "DMVI couldn't use the shop's menu. Pick the plate there to buy it.",
 }
 vise.events.on("dmvi:result", function(p: any)
@@ -738,6 +933,10 @@ vise.events.on("dmvi:result", function(p: any)
         local name = if bought ~= nil and styles[bought.style] ~= nil then styles[bought.style].name else "Plate"
         local paid = tonumber(p.paid) or 0
         say(name .. (if paid > 0 then " bought for $" .. string.format("%d", paid) else " is on your car") .. ". Plate set to " .. tostring(p.text), 5)
+    elseif p.fitted == true then
+        local style = if bought ~= nil then styles[bought.style] else nil
+        say((if style ~= nil then style.name else "Plate") .. " is on your car. " ..
+            (if style ~= nil and style.blank then "It shows no text." else "Plate set to " .. tostring(p.text)), 5)
     else
         say("Plate set to " .. tostring(p.text))
     end
@@ -746,7 +945,7 @@ UI.hud(function(dt: number)
     if buying ~= nil then
         buying.t += dt
         draw_screen({ value = buying.text, max = #buying.text, style = buying.style, t = 1, rows = {}, row = 0, col = 0, on_styles = false,
-            first = buying.first })
+            first = buying.first, side = buying.side })
     end
 end)
 
@@ -1020,7 +1219,7 @@ vise.on_tick(function(dt: number)
         block_left = 0.4
         vise.events.emit("dmvi:typing", {})
         local ok, escape = pcall(vise.input.is_down, "ESCAPE")
-        local down = bit32.band(pad_buttons, BITS.back) ~= 0 or (ok and escape == true)
+        local down = bit32.band(pad_buttons, BITS.back) ~= 0 or on_pad("B") or (ok and escape == true)
         if down and not buying.down and buying.sure then
             vise.events.emit("dmvi:cancel", {})
         end

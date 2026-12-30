@@ -11,3 +11,12 @@ DMVI uses:
   (ui_font.inc).
 - VanIty by Proper (github.com/properrrr/VanIty): showed where the game writes what a plate looks like, and
   that it can be changed for one car. No code or artwork of VanIty is included.
+- ViceHook by Ethan Aldrich (github.com/ACDevkit/ViceHook, MIT): where the game's list of vehicle parts is,
+  and what decides whether the game's own calls take a part.
+- Vice City Studio (github.com/DVS-code/Vice-City-Studio): which part numbers are plates, and which two are
+  the same plate in the sizes for cars and motorcycles. No code or files of it are included.
+- Hustler (github.com/codyrainy1/hustler-by-cointoss): which of the game's functions take the controller's
+  buttons and sticks when the runner reads them itself, and how its renderer remembers pictures that a mod
+  makes. No code or files of it are included.
+- GTA VI Plate Fix by c4k3ss (github.com/c4k3ss/GTA-VI-Plate-Fix): why a stored car comes back with "BOB  RU"
+  on its plate. DMVI deals with it in another way. No code of it is included.

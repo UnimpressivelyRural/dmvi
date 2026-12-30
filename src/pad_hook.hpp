@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 // The game's own GameInputCreate. The base is the game's image, not the runner's .exe.
 void* find_game_input_create_fn(uint64_t image_base);
@@ -72,6 +73,79 @@ inline void* original(void* self, int slot) {
 // L3 R3, LB RB, (two unused), A B X Y.
 constexpr uint32_t kFromGameInput[16] = {0x40, 0x80, 0x100, 0x200, 0x1, 0x2, 0x1000, 0x2000,
                                          0x400, 0x800, 0, 0, 0x4, 0x8, 0x10, 0x20};
+
+// Who is reading. The buttons DMVI presses in the shop are only for the game. Other mods read
+// the same controller here: Kerosene, for one, takes a button its own controller reading
+// doesn't have for a key of the keyboard and passes it on. It then came back to DMVI as if the
+// player had pressed it, which moved the picked plate, and so the shop, again and again.
+struct Reader {
+    std::atomic<uintptr_t> from{0}; // return address
+    std::atomic<void*> module{nullptr}; // null: reads for the game
+    std::atomic<uint32_t> reads{0};
+};
+constexpr int kReaders = 32;
+inline Reader readers[kReaders];
+inline std::atomic<int> reader_count{0};
+inline std::atomic<uintptr_t> game_from{0}, game_to{0};
+inline std::atomic<void*> runner{nullptr}; // the module the game's GameInputCreate is in
+inline std::atomic<uint64_t> game_read_ms{0}; // the game's last read, or when blocking began
+
+// The module that code is in. Null for all that reads for the game: the game, the runner
+// (Tequila's native mode reads in the game's place), and code in no module, which is a hook
+// between the game and us.
+inline void* module_at(uintptr_t at) {
+    if (at >= game_from.load(std::memory_order_relaxed) && at < game_to.load(std::memory_order_relaxed)) return nullptr;
+    void* base = nullptr;
+    RtlPcToFileHeader(reinterpret_cast<void*>(at), &base);
+    return base == runner.load(std::memory_order_relaxed) || base == GetModuleHandleW(nullptr) ? nullptr : base;
+}
+inline bool from_game(uintptr_t at) {
+    const uint64_t t = GetTickCount64();
+    void* module = nullptr;
+    const int n = reader_count.load(std::memory_order_acquire);
+    int i = 0;
+    while (i < n && i < kReaders && readers[i].from.load(std::memory_order_relaxed) != at) ++i;
+    if (i < n && i < kReaders) {
+        module = readers[i].module.load(std::memory_order_relaxed);
+        readers[i].reads.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        module = module_at(at);
+        static std::atomic_flag adding = ATOMIC_FLAG_INIT;
+        if (n < kReaders && !adding.test_and_set(std::memory_order_acquire)) {
+            const int k = reader_count.load();
+            if (k < kReaders) {
+                readers[k].from.store(at);
+                readers[k].module.store(module);
+                readers[k].reads.store(1);
+                reader_count.store(k + 1, std::memory_order_release);
+            }
+            adding.clear(std::memory_order_release);
+        }
+    }
+    if (module == nullptr) {
+        game_read_ms.store(t, std::memory_order_relaxed);
+        return true;
+    }
+    // Someone else may do the reading here: nothing has read for the game for a second.
+    return t - game_read_ms.load(std::memory_order_relaxed) > 1000;
+}
+// Which modules read the controller, for the log.
+inline std::string who_reads() {
+    std::string out;
+    for (int i = 0; i < reader_count.load(std::memory_order_acquire); ++i) {
+        const uint32_t n = readers[i].reads.exchange(0);
+        if (n == 0) continue;
+        char path[MAX_PATH]{};
+        const char* name = "the game";
+        if (void* const m = readers[i].module.load()) {
+            GetModuleFileNameA(static_cast<HMODULE>(m), path, MAX_PATH - 1);
+            const char* cut = std::strrchr(path, '\\');
+            name = cut ? cut + 1 : path;
+        }
+        out += (out.empty() ? "" : ", ") + std::string(name) + " " + std::to_string(n);
+    }
+    return out;
+}
 
 inline void note(const Gamepad& s) {
     uint32_t b = s.buttons;
@@ -136,15 +210,18 @@ private:
     double until_ = 0, read_at_ = 0;
 };
 
-inline bool WINAPI on_gamepad(void* self, Gamepad* out) {
+__attribute__((noinline)) inline bool WINAPI on_gamepad(void* self, Gamepad* out) {
+    const auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
     const auto real = reinterpret_cast<GamepadFn>(original(self, kGamepadState));
     const bool ok = real && real(self, out);
     if (ok && out) {
         note(*out);
         if (blocking.load(std::memory_order_relaxed)) {
-            pad_reads.fetch_add(1, std::memory_order_relaxed);
             std::memset(out, 0, sizeof *out);
-            out->buttons = given.load(std::memory_order_relaxed);
+            if (from_game(caller)) {
+                pad_reads.fetch_add(1, std::memory_order_relaxed);
+                out->buttons = given.load(std::memory_order_relaxed);
+            }
         }
     }
     return ok;
@@ -193,10 +270,18 @@ inline void* input = nullptr;
 // Asks for the game's input object, once.
 inline bool install(uint64_t image_base) {
     if (input) return true;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image_base);
     using Create = int32_t(WINAPI*)(void**);
     const auto create = reinterpret_cast<Create>(find_game_input_create_fn(image_base));
     void* made = nullptr;
     if (!create || create(&made) < 0 || !made) return false;
+    // The game's own header was read to get here, so it is there.
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(image_base + static_cast<uint32_t>(dos->e_lfanew));
+    game_to.store(image_base + nt->OptionalHeader.SizeOfImage);
+    game_from.store(image_base);
+    void* module = nullptr;
+    RtlPcToFileHeader(reinterpret_cast<void*>(create), &module);
+    runner.store(module);
     HMODULE pinned = nullptr; // the game may be inside our functions at any time: never unload
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                        reinterpret_cast<LPCWSTR>(&on_gamepad), &pinned);
@@ -208,6 +293,7 @@ inline bool install(uint64_t image_base) {
 struct Taken { bool pad, keys; };
 inline Taken block() {
     if (!input) return {false, false};
+    game_read_ms.store(GetTickCount64());
     blocking.store(true);
     const auto read = reinterpret_cast<ReadingFn>((*static_cast<void***>(input))[kCurrentReading]);
     const auto take = [&](uint32_t kind, auto&& apply) {
@@ -274,5 +360,37 @@ inline Pad connected_pad() {
     }
     return found;
 }
+// Asking Windows takes about 20 ms, a stutter if the game has to wait for it. So this looks
+// on a thread of its own and tells what it found last.
+class PadWatch {
+public:
+    // Once a tick. `again`: it is time for another look.
+    void tick(bool again) {
+        if (thread_ != nullptr && WaitForSingleObject(thread_, 0) == WAIT_OBJECT_0) {
+            CloseHandle(thread_);
+            thread_ = nullptr;
+            known_ = true;
+        }
+        if (thread_ == nullptr && again) thread_ = CreateThread(nullptr, 0, &look, this, 0, nullptr);
+    }
+    bool known() const { return known_; }
+    bool busy() const { return thread_ != nullptr; }
+    Pad pad() const { return found_.load(); }
+    void stop() {
+        if (thread_ == nullptr) return;
+        WaitForSingleObject(thread_, INFINITE);
+        CloseHandle(thread_);
+        thread_ = nullptr;
+    }
+
+private:
+    static DWORD WINAPI look(void* self) {
+        static_cast<PadWatch*>(self)->found_.store(connected_pad());
+        return 0;
+    }
+    std::atomic<Pad> found_{Pad::none};
+    HANDLE thread_ = nullptr;
+    bool known_ = false;
+};
 
 } // namespace pad_hook
