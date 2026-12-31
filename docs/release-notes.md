@@ -18,6 +18,7 @@ It stays in step with the shop's own plate mount option, whichever one you use. 
 
 * Plate placement and plate mount now sit together on the right of the screen.
 * L3 and R3 look like the sticks they are. On an Xbox controller they say LS and RS.
+* An extra plate stays on when you open the shop's plates page again. Before, the shop put its own plate back.
 * 11 of the extra plates have better names, like San Andreas, Liberty City and North Yankton instead of Plain White, City Skyline and Desert Sunset. [All 11](https://github.com/UnimpressivelyRural/dmvi/blob/main/CHANGELOG.md).
 
 ## Good to know
@@ -28,6 +29,6 @@ Not every car or bumper suits a front plate. On some, like the '90 Elegy, it's t
 
 Close the game, then put `dmvi.asi` in `plugins` and `dmvi.luau` in `scripts`. Updating? Replace **both** files. Your saved plates stay. You need [VISE](https://github.com/letilav0/VISE) and game build 1.0.2.1.
 
-This version was tested in game on Vodka-Continued. Beta 3 also worked on Larp-More-Better (tested by us) and Tequila (a user's report), but beta 4 hasn't been tried on those yet. [Details](https://github.com/UnimpressivelyRural/dmvi#compatibility). Something broken? [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) and add `dmvi-report.txt`.
+This version was tested in game on Larp-More-Better (cars and motorcycles) and Vodka-Continued (cars). Tequila worked with beta 3 (a user's report), but beta 4 hasn't been tried on it yet. [Details](https://github.com/UnimpressivelyRural/dmvi#compatibility). Something broken? [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) and add `dmvi-report.txt`.
 
 This project is largely AI-generated. Single-player, offline play only.

@@ -85,7 +85,7 @@ One download works on all of these. DMVI finds out by itself what it's running o
 | Vodka-Continued | Us, in game | Newer versions read the controller and draw pictures in their own way. DMVI follows both. |
 | Tequila | A user's report, with a test version of beta 3 | Recognises this runner's changes to the game. |
 
-We tested the latest versions as of December 30, 2026. Beta 4 has been tested in game on Vodka-Continued only so far, the other two with beta 3. Any other runner is untested.
+We tested the latest versions as of December 31, 2026. Beta 4 has been tested in game on Larp-More-Better (cars and motorcycles) and Vodka-Continued (cars). Tequila was tried with beta 3. Any other runner is untested.
 
 **Controllers**
 
