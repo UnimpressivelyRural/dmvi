@@ -7,6 +7,18 @@
 * The setting and the shop's own plate mount option follow each other. On a shop plate, DMVI buys the change from the shop at its price. On extra plates it's free.
 * Shop plates on the front get a mount there too.
 * Plate placement and plate mount sit together on the right of the screen, and L3 and R3 are drawn as sticks (LS and RS on Xbox).
+* 11 of the extra plates have better names, after what is printed on them:
+  * Leonida Citrus Fields is now Allied Crystal
+  * Leonida Red is now We Bite Back
+  * Leonida Crimson is now Rusty Brown's
+  * United States Yellow is now Alderney
+  * Plain White is now San Andreas
+  * City Skyline is now Liberty City
+  * Desert is now New Austin
+  * Desert Sunset is now North Yankton
+  * For Official Use Only is now U.S. Government
+  * He Must Be Found is now Mister Mangrove
+  * Budget Friendly is now Xtra Budget Friendly
 
 ## 1.0.0-beta.3
 

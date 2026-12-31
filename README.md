@@ -59,12 +59,12 @@ DMVI puts all 56 on the same screen, on a page called **Extra**. They're free.
 
 | Category | Plates |
 |---|---|
-| **Traffic** (8) | Leonida Citrus Fields · Leonida Red · Leonida Crimson · United States Yellow · Plain White · City Skyline · Desert · Desert Sunset |
-| **Official** (5) | State Trooper · State · County · City · For Official Use Only |
+| **Traffic** (8) | Allied Crystal · We Bite Back · Rusty Brown's · Alderney · San Andreas · Liberty City · New Austin · North Yankton |
+| **Official** (5) | State Trooper · State · County · City · U.S. Government |
 | **Service** (13) | Female Veteran · Mile Zero Air Station · Support Our Troops · Veteran · Support Firefighters · Our City's Heroes · U.S. Marine Corps · U.S. Army · U.S. Navy · U.S. Air Force · U.S. Space Corps · U.S. Army Marauders · Navy Orca |
-| **Causes** (16) | Protect Our Parks · Don't Crap, It's a Trap · Do You Believe? · Flock Climate Change · You Flush, They Wipe · Hollow Earther · I Dig the Truth! · He Must Be Found · Never Yield · Run the Red, White & Blue · We Are Not Alone · Mark of the Beast · American Rifle Membership · Donate Blood, Save Lives · Manifest Yourself · Palus Dei |
+| **Causes** (16) | Protect Our Parks · Don't Crap, It's a Trap · Do You Believe? · Flock Climate Change · You Flush, They Wipe · Hollow Earther · I Dig the Truth! · Mister Mangrove · Never Yield · Run the Red, White & Blue · We Are Not Alone · Mark of the Beast · American Rifle Membership · Donate Blood, Save Lives · Manifest Yourself · Palus Dei |
 | **Brands** (7) | Fred's Pictures · Giorgio Gallo Red Logo · Giorgio Gallo Red · Giorgio Gallo Black Logo · Giorgio Gallo Black · Giorgio Gallo Glow Logo · Giorgio Gallo Glow |
-| **Dealer** (7) | Gas Saver · Low Mileage · Super Value · Well Equipped · Budget Friendly · Xtra Clean · Xtra Low Mileage. These are signs, so they show no text. |
+| **Dealer** (7) | Gas Saver · Low Mileage · Super Value · Well Equipped · Xtra Budget Friendly · Xtra Clean · Xtra Low Mileage. These are signs, so they show no text. |
 
 ## And the rest
 
@@ -144,7 +144,7 @@ This is for single-player, offline play.
 **Plate placement** is on the right of the screen: front, back or both. **Plate mount** is under it: on or off. Until you choose, a plate goes where the game puts it. There are three exceptions:
 
 * Motorcycles only have a plate at the back.
-* "For Official Use Only" stays at the back, because the game has no front version of it.
+* The "U.S. Government" plate stays at the back, because the game has no front version of it.
 * A few cars have no place for a front plate. On those, "both" is just the back.
 
 ## Controls

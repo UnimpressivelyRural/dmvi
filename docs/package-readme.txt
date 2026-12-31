@@ -21,7 +21,7 @@ GOOD TO KNOW
   back and save again.
 - Save a plate once with beta 3 or newer, so that DMVI can put it back when the game brings your car
   back with another text or plate. Two cars of one model with the same plate style can't be told apart.
-- Motorcycles and "For Official Use Only" only have a plate at the back.
+- Motorcycles and the "U.S. Government" plate only have a plate at the back.
 - A few cars have no place for a front plate. There it stays at the back.
 - The seven Dealer plates show no text. The game leaves them blank.
 - Don't run it together with another mod that changes plates.
