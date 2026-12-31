@@ -139,6 +139,11 @@ struct State {
     uint32_t shop_plate = 0;          // the one the shop itself has for this car
     double keep_until = -1, keep_slow = 0; // after the page closed
     int keep_puts = 0;
+    // What the game draws after that, which can still be the shop's plate.
+    double show_at = -1;
+    uint32_t show_times = 0;
+    int show_step = 0, show_puts = 0;
+    double show_turn = -1; // until then the shop's is on for a moment
     double keep_sure = 0;             // until then whatever the shop puts on isn't what you chose
     text_keeper::Keeper keeper;       // what you wrote on which car
     std::string text;                 // the car's plate, as last read or written
@@ -496,6 +501,7 @@ struct ShopCar final : plate_counter::Game {
 
 uint64_t model_of(vise::NativeHandle car);
 void save_cars();
+void look_drawn(double t);
 std::string item_name(uint32_t item);
 bool same_plate(uint32_t a, uint32_t b);
 void set_side(uint32_t plate, int side);
@@ -855,7 +861,7 @@ void page_changed(double t) {
         g->keep = extra_plates::find(g->mine) ? g->mine : 0; // from an earlier visit
         g->keep_from = 0;
         g->keep_money = wallet::all();
-        g->keep_until = -1;
+        g->keep_until = g->show_at = -1;
         g->shop_plate = g->keep != 0 ? g->keeper.shop_of(model_of(g->vehicle), g->keep) : car.current();
         line("the shop's plate: " + item_name(car.current()));
         g->show_styles = car.there() && !car.inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle);
@@ -864,7 +870,7 @@ void page_changed(double t) {
         if (std::exchange(g->wrote, false)) say_again(g->vehicle, g->text);
         if (std::exchange(g->put_on, false)) g->tidy_at = t + 2.0;
         g->keep_left = 0;
-        if (g->keep != 0) g->keep_until = t + 60, g->keep_at = g->keep_slow = t, g->keep_puts = 0;
+        if (g->keep != 0) g->keep_until = t + 60, g->keep_at = g->keep_slow = t, g->keep_puts = g->show_puts = 0, look_drawn(t);
         g->moved_at = t + 4;
     }
 }
@@ -942,7 +948,7 @@ struct Around final : text_keeper::Game {
     }
 };
 void keep_texts(double t) {
-    if (g->keeper.empty() || g->page.open || g->fit != 0 || g->turn.plate != 0 || g->holder.busy || g->check_left > 0 || g->buyer.busy() || t < g->typing_until) return;
+    if (g->keeper.empty() || g->page.open || t < g->show_turn || g->fit != 0 || g->turn.plate != 0 || g->holder.busy || g->check_left > 0 || g->buyer.busy() || t < g->typing_until) return;
     if (g->moved_at >= 0 && t > g->moved_at) {
         g->moved_at = -1;
         ShopCar car;
@@ -1031,6 +1037,35 @@ void finish_fit(double t) {
     g->check_at = t + 0.5;
     g->check_left = 4;
 }
+// The game can say that this plate is on while the car still shows the shop's: seen on a
+// motorcycle, where the shop's own went on just before. So for a while after the page closed
+// DMVI looks at what is drawn. If that is the shop's, it goes on for a moment, and then this one
+// again, now that nothing is on its way any more.
+void look_drawn(double t) {
+    std::array<uint8_t, letter_strip::kBoxes> codes;
+    codes.fill(letter_strip::kBlank);
+    for (size_t i = 0; i < g->text.size() && i < codes.size(); ++i) codes[i] = letter_strip::code_of(g->text[i]);
+    plate_look::Looks::watch(codes);
+    g->show_at = t + 0.5, g->show_step = 0;
+}
+void check_drawn(double t) {
+    if (g->show_at < 0 || t < g->show_at || g->holder.busy) return;
+    uint32_t times = 0;
+    std::string what;
+    const bool ours = g->counter.drawn(g->keep, times, &what), shops = !ours && g->counter.drawn(g->shop_plate, times);
+    if (g->show_step++ == 0) return void((g->show_times = times, g->show_at = t + 0.3)); // from here on
+    const bool fresh = times != g->show_times;
+    if (!fresh && g->show_step < 20) return void(g->show_at = t + 0.3); // out of view
+    if (g->show_step <= 21 && (ours || shops || !fresh)) line("the car shows " + (!fresh ? "no plate" : ours ? item_name(g->keep) : item_name(g->shop_plate)) + ", it has " + item_name(g->keep));
+    else if (g->show_step <= 21) line("the car shows another plate: " + what);
+    if (fresh && shops && g->show_puts < 3) {
+        ++g->show_puts;
+        g->keep_at = t + 0.3, g->show_turn = t + 0.6;
+        return ShopCar().put(g->keep, g->shop_plate);
+    }
+    g->show_at = -1;
+    plate_look::Looks::rest();
+}
 // The shop doesn't know about this plate, so it puts its own back on: a moment later, and
 // again when its page closes. This one goes on again then, unless another was bought.
 void keep_plate(double t) {
@@ -1046,7 +1081,7 @@ void keep_plate(double t) {
         // once. Asking for the plate costs nothing, going through all parts does.
         g->keep_at = t + (t < g->keep_until - 50 ? 0.05 : 0.5);
         on = car.current();
-        if (on == g->keep) return;
+        if (on == g->keep) return check_drawn(t);
         if (!car.there()) {
             g->keep_until = -1;
             return;
@@ -1085,7 +1120,7 @@ void keep_plate(double t) {
     }
     plate_sides::follow(g->vehicle, g->keep);
     car.put(on, g->keep);
-    if (after) g->hold_at = t + 0.5; // the mount was put on for the shop's plate
+    if (after) g->hold_at = t + 0.5, look_drawn(t); // the mount was put on for the shop's plate
     line("the shop had " + item_name(on) + " on, so " + item_name(g->keep) + " went on again");
 }
 

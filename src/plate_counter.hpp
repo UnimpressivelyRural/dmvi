@@ -97,6 +97,17 @@ public:
                 if (id != item && index_of(id) == i) all.push_back(id);
         return all;
     }
+    // Whether the plate that was drawn last with the car's text looks like this one, and how
+    // often one was drawn. False too when that isn't known.
+    bool drawn(uint32_t item, uint32_t& times, std::string* what = nullptr) const {
+        plate_look::Seen seen;
+        const int i = find(item);
+        if (!plate_look::look_at(seen)) return false;
+        times = seen.times;
+        const Keys k = keys_of(seen);
+        if (what != nullptr) *what = text_of(k);
+        return seen.times != 0 && i >= 0 && styles_[size_t(i)].keys.known() && styles_[size_t(i)].keys.back == k.back;
+    }
     // The one beside it in the shop. 0: not one of the shop's.
     uint32_t neighbour(uint32_t item) const {
         const int i = find(item);
