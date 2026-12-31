@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.4
+
+* Fixed: after moving a plate from the front to the back, its empty mount could stay on the front of the car. Now the mount goes where the plate goes, with every shop and extra plate.
+* New: plate mount on or off, with R2, RT or F2. It works with every plate, front and back.
+* The setting and the shop's own plate mount option follow each other. On a shop plate, DMVI buys the change from the shop at its price. On extra plates it's free.
+* Shop plates on the front get a mount there too.
+* Plate placement and plate mount sit together on the right of the screen, and L3 and R3 are drawn as sticks (LS and RS on Xbox).
+
 ## 1.0.0-beta.3
 
 * New: plate placement. The game gives you no say in where your plate goes, and none of the plates its shops sell comes with a front plate. Now you choose with R3, RS or Ctrl: front, back or both.

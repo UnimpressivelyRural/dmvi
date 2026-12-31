@@ -43,6 +43,8 @@ Did you ever notice that the plates you buy never show up on the front of your c
 
 DMVI adds the choice the game left out. Pick **front, back or both** with one button, on nearly every style. It costs nothing extra.
 
+The **plate mount**, the frame around the plate, goes where the plate goes. Don't like it? Switch it off with one more button.
+
 <p align="center"><img src="docs/front.jpg" alt="The same car twice: a bare front bumper in the game, and a custom front plate with DMVI" width="100%"></p>
 
 ## 56 plates no shop will sell you
@@ -68,7 +70,7 @@ DMVI puts all 56 on the same screen, on a page called **Extra**. They're free.
 
 * **It stays your plate.** Cars sometimes come back from a save saying "BOB RU". DMVI puts your text back.
 * **Part of the mod shop.** Open the plates page and press one button. No menu, no hotkey to remember.
-* **Honest prices.** A new shop style costs what the shop charges. Changing the text or the placement is free, and so are the extra plates.
+* **Honest prices.** A new shop style costs what the shop charges. Changing the text or the placement is free, and so are the extra plates. Changing the mount on a shop plate costs what the shop charges for it, about $55 to $60.
 * **Controller and keyboard**, with PlayStation or Xbox buttons to match what you're holding.
 
 ## Compatibility
@@ -83,7 +85,7 @@ One download works on all of these. DMVI finds out by itself what it's running o
 | Vodka-Continued | Us, in game | Newer versions read the controller and draw pictures in their own way. DMVI follows both. |
 | Tequila | A user's report, with a test version of beta 3 | Recognises this runner's changes to the game. |
 
-We tested the latest versions as of December 30, 2026. Any other runner is untested.
+We tested the latest versions as of December 30, 2026. Beta 4 has been tested in game on Vodka-Continued only so far, the other two with beta 3. Any other runner is untested.
 
 **Controllers**
 
@@ -133,11 +135,13 @@ This is for single-player, offline play.
 2. Press **Triangle**, **Y** or **T**. Look for **ENTER DMVI** next to the plate categories.
 3. Type your text, pick a style, and press **Save** or **Buy**.
 
-![The DMVI menu: the plate preview, shop and extra plates, plate placement, and the keyboard](docs/extra.jpg)
+![The DMVI menu: the plate preview, shop and extra plates, plate placement, plate mount, and the keyboard](docs/extra.jpg)
+
+<sub>A screenshot from the game, with the buttons at the sides redrawn as they look in beta 4.</sub>
 
 **Save** is free: you have that style already, or it's an extra plate. **Buy** means DMVI buys the style from the shop for you, at the shop's price.
 
-**Plate placement** is on the right of the screen: front, back or both. Until you choose, a plate goes where the game puts it. There are three exceptions:
+**Plate placement** is on the right of the screen: front, back or both. **Plate mount** is under it: on or off. Until you choose, a plate goes where the game puts it. There are three exceptions:
 
 * Motorcycles only have a plate at the back.
 * "For Official Use Only" stays at the back, because the game has no front version of it.
@@ -154,6 +158,7 @@ This is for single-player, offline play.
 | Next category | L1 / R1 | LB / RB | |
 | Shop or extra plates | L3 | LS | Tab |
 | Plate placement: front, back or both | R3 | RS | Ctrl |
+| Plate mount on or off | R2 | RT | F2 |
 | Save or buy | Triangle | Y | Enter |
 | Back, or cancel | Circle | B | Esc |
 
@@ -175,6 +180,7 @@ This is for single-player, offline play.
 | No plate styles on Larp-More-Better | Update to 1.0.0-beta.2 or newer. |
 | Letters are off-centre, or the big plate stays blank | Remove other plate mods. Check that the game is build 1.0.2.1. |
 | The game closes | [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) and add `dmvi-report.txt`. It keeps the last 5 sessions. |
+| An empty mount on the front | Update to 1.0.0-beta.4 or newer. Then change the plate placement and save, and change it back and save again. |
 | The car says BOB RU | Go near it and wait a few seconds. DMVI only knows plates you saved with 1.0.0-beta.3 or newer. |
 
 ## Reporting a bug

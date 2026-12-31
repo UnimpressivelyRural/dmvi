@@ -1,4 +1,4 @@
-DMVI 1.0.0-beta.3
+DMVI 1.0.0-beta.4
 Custom license plates for GTA VI (build 1.0.2.1, with VISE)
 
 INSTALL
@@ -11,11 +11,15 @@ Drive a car you own into a mod shop, open Cosmetics > Plates and press Triangle,
 
   Shop and extra plates    L3, LS or Tab
   Front, back or both      R3, RS or Ctrl
+  Plate mount on or off    R2, RT or F2
 
-The 56 extra plates are free. Shop plates cost what the shop asks.
+The 56 extra plates are free. Shop plates cost what the shop asks, and so does changing the
+mount on one.
 
 GOOD TO KNOW
-- Save a plate once with this version, so that DMVI can put it back when the game brings your car
+- An empty front mount left over from beta 3? Change the plate placement and save, then change it
+  back and save again.
+- Save a plate once with beta 3 or newer, so that DMVI can put it back when the game brings your car
   back with another text or plate. Two cars of one model with the same plate style can't be told apart.
 - Motorcycles and "For Official Use Only" only have a plate at the back.
 - A few cars have no place for a front plate. There it stays at the back.

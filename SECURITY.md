@@ -12,7 +12,7 @@ A match means you have the file that was published. It does **not** say the file
 
 You can read all of the source here and [build it yourself](BUILD.md). From 1.0.0-beta.3 on, GitHub builds the download from this source and signs that it did. To check that, with [GitHub's command line tool](https://cli.github.com):
 
-    gh attestation verify DMVI-1.0.0-beta.3.zip --repo UnimpressivelyRural/dmvi
+    gh attestation verify DMVI-1.0.0-beta.4.zip --repo UnimpressivelyRural/dmvi
 
 That tells you the download really is this code. It does **not** say the code is harmless either. Beta 1 and beta 2 were not built by GitHub.
 

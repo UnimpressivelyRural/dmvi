@@ -19,7 +19,7 @@ V="$PWD/../VISE" ./build.sh
 Releases are built by GitHub with that script ([release.yml](.github/workflows/release.yml)), and GitHub signs where they came from. To check a download:
 
 ```sh
-gh attestation verify DMVI-1.0.0-beta.3.zip --repo UnimpressivelyRural/dmvi
+gh attestation verify DMVI-1.0.0-beta.4.zip --repo UnimpressivelyRural/dmvi
 ```
 
 ## What is in `src`
