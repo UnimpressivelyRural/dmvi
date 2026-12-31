@@ -144,6 +144,7 @@ struct State {
     uint32_t show_times = 0;
     int show_step = 0, show_puts = 0;
     double show_turn = -1; // until then the shop's is on for a moment
+    double keep_open = -1;            // until then the shop may put its own back because the page opened
     double keep_sure = 0;             // until then whatever the shop puts on isn't what you chose
     text_keeper::Keeper keeper;       // what you wrote on which car
     std::string text;                 // the car's plate, as last read or written
@@ -864,6 +865,10 @@ void page_changed(double t) {
         g->keep_until = g->show_at = -1;
         g->shop_plate = g->keep != 0 ? g->keeper.shop_of(model_of(g->vehicle), g->keep) : car.current();
         line("the shop's plate: " + item_name(car.current()));
+        // The shop starts at the plate it sold you and puts that on. Yours comes back until
+        // you go to another one in the shop.
+        g->keep_open = -1;
+        if (g->keep != 0) g->keep_left = 40, g->keep_at = t + 0.1, g->keep_open = t + 3.5, g->keep_sure = -1;
         g->show_styles = car.there() && !car.inv.call<bool>(vise::natives::VEHICLE::IS_VEHICLE_STOLEN, g->vehicle);
     } else {
         g->counter.closed();
@@ -1024,6 +1029,7 @@ void finish_fit(double t) {
     g->mine = g->keep = item;
     g->keep_from = g->fit_was;
     g->keep_left = 8;
+    g->keep_open = -1;
     g->keep_at = t + 0.3;
     g->keep_sure = t + 1.5;
     g->after_until = -1;
@@ -1092,13 +1098,17 @@ void keep_plate(double t) {
             on = worn_plate();
         }
     } else {
-        g->keep_at = t + (sure ? 0.3 : 1.5);
+        const bool opened = t < g->keep_open;
+        g->keep_at = t + (opened ? 0.1 : sure ? 0.3 : 1.5);
         --g->keep_left;
         if (!car.there()) return;
-        on = worn_plate();
+        on = opened ? car.current() : worn_plate();
+        if (opened && on == 0) return; // between two plates
+        // Where the shop starts, which it does at once. Later on it is one you went to.
+        if (opened && on != g->keep && g->keep_from == 0) g->keep_from = t < g->keep_open - 2.5 ? g->shop_plate = on : g->shop_plate;
     }
     if (on == g->keep) return;
-    if (g->page.open && !sure && on != g->keep_from) { // you are looking at others
+    if (g->page.open && !sure && !same_plate(on, g->keep_from)) { // you are looking at others
         g->keep_left = 0; // until the page closes
         return;
     }
@@ -1120,7 +1130,8 @@ void keep_plate(double t) {
     }
     plate_sides::follow(g->vehicle, g->keep);
     car.put(on, g->keep);
-    if (after) g->hold_at = t + 0.5, look_drawn(t); // the mount was put on for the shop's plate
+    if (after || t < g->keep_open) g->hold_at = t + 0.5; // the mount was put on for the shop's plate
+    if (after) look_drawn(t);
     line("the shop had " + item_name(on) + " on, so " + item_name(g->keep) + " went on again");
 }
 
@@ -1196,6 +1207,12 @@ void lead_shop(double t) {
     }
     if (g->buyer.busy() || g->check_left > 0 || !g->held_back || g->lost || g->look_at == 0 || !g->page.open) return;
     const auto known = [](uint32_t item) { return g->counter.place(item).group >= 0; };
+    // The shop is still at its own plate, whatever is on the car. It is led from there.
+    if (g->keep != 0 && g->worn == g->keep && !known(g->worn) && known(g->look_at) && known(g->shop_plate) && t - g->looked_at >= 0.1) {
+        ShopCar().put(g->worn, g->shop_plate);
+        g->keep_left = 0;
+        g->worn = g->shop_plate, g->steady_since = t;
+    }
     if (g->buyer.following() ? g->buyer.want() != g->look_at : !same_plate(g->look_at, g->worn)) {
         if (t - g->looked_at < 0.1 || !known(g->look_at) || (g->worn != 0 && !known(g->worn))) return;
         let_controls(true);
