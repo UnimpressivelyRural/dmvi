@@ -196,16 +196,18 @@ inline Mine* entry(U at, uint32_t plate) {
     return nullptr;
 }
 // From now on this plate goes on this car like that. kAsItIs: as the game has it.
-inline bool set(vise::NativeHandle car, uint32_t plate, int side) {
+// follow: no choice, but its holder has to go on again after it. The game doesn't do that: it
+// keeps the one that was put on for the plate before, front piece or not.
+inline bool set(vise::NativeHandle car, uint32_t plate, int side, bool follow = false) {
     static uint32_t next = 0;
     const U at = car_of(car);
     if (at == 0 || plate == 0) return false;
     Mine* m = entry(at, plate);
-    if (side < 0) {
-        if (m != nullptr) m->car.store(0);
+    if (side < 0 && !follow) {
+        if (m != nullptr && m->side.load() >= 0) m->car.store(0);
         return true;
     }
-    if (m != nullptr && m->side.load() == side) return true;
+    if (m != nullptr && (m->side.load() == side || follow)) return true;
     if (m == nullptr)
         for (Mine& o : mine)
             if (m == nullptr && o.car.load() == 0) m = &o;
@@ -221,12 +223,17 @@ inline bool set(vise::NativeHandle car, uint32_t plate, int side) {
     m->car.store(at, std::memory_order_release);
     return true;
 }
+// on: it is on the car already.
+inline void follow(vise::NativeHandle car, uint32_t plate, bool on = false) {
+    if (!works() || entry(car_of(car), plate) != nullptr || !set(car, plate, -1, true) || !on) return;
+    if (Mine* const m = entry(car_of(car), plate)) m->done.store(1), m->worn.store(true);
+}
 // Whether it is on like that. Without a choice of yours, it is as the game has it.
 inline bool is(vise::NativeHandle car, uint32_t plate, int side) {
     const U at = car_of(car);
     if (at == 0) return false;
     const Mine* m = entry(at, plate);
-    return m != nullptr ? m->side.load() == side && m->done.load() > 0 : side == by_itself(plate);
+    return m != nullptr && m->side.load() >= 0 ? m->side.load() == side && m->done.load() > 0 : side == by_itself(plate);
 }
 // A car whose plate was put on your way, but not yet its holder. False: none.
 inline bool holder_due(vise::NativeHandle& car) {

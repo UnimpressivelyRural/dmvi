@@ -929,6 +929,7 @@ struct Around final : text_keeper::Game {
     void put(text_keeper::Id car, uint32_t old, uint32_t plate) override {
         const int side = g->keeper.side_of(model_of(handle(car)), plate);
         if (side >= 0) (void)plate_sides::set(handle(car), plate, side);
+        plate_sides::follow(handle(car), plate);
         ShopCar().put(old, plate, handle(car));
     }
     bool sided(text_keeper::Id car, uint32_t plate, int side) override { return !plate_sides::works() || g->in_shop || plate_sides::is(handle(car), plate, side); }
@@ -989,6 +990,7 @@ void start_fit(double t, uint32_t item, const std::string& text) {
     std::snprintf(mark, sizeof mark, " (marks %d and %d)", g->counter.book.marked(g->fit_was), g->counter.book.marked(item));
     say("to put on: " + item_name(item) + (extra_plates::bike_size(item, true) == 1 ? ", for motorcycles" : ", for cars") + ", was " + item_name(g->fit_was) + mark);
     if (!plate_sides::set(g->vehicle, item, g->buy_side) && g->buy_side >= 0) line("this car can't be told where the plate goes");
+    plate_sides::follow(g->vehicle, item);
     car.put(g->fit_was, item);
 }
 // The new plate shows on the car a frame or more later.
@@ -1081,7 +1083,9 @@ void keep_plate(double t) {
             if (g->keeper.under(model_of(g->vehicle), g->keep, on, g->shop_text)) save_cars();
         }
     }
+    plate_sides::follow(g->vehicle, g->keep);
     car.put(on, g->keep);
+    if (after) g->hold_at = t + 0.5; // the mount was put on for the shop's plate
     line("the shop had " + item_name(on) + " on, so " + item_name(g->keep) + " went on again");
 }
 
@@ -1108,6 +1112,8 @@ void write_plate(double t) {
     const uint32_t want = yours ? have : style;
     const bool again = !sided(want, side);
     if (extra == 0 && side >= 0) set_side(want, side);
+    if (extra == 0 && !yours)
+        for (uint32_t p : g->counter.twins(want)) plate_sides::follow(g->vehicle, p, p == car.current());
     // A plate of the shop is put on again by the shop, on the way that buys one. It costs nothing.
     // The mount is bought with the plate, or the shop puts the old one back.
     const bool refit = holder >= 0 && style != 0 && (g->shop_holder || is_holder(mount) != (holder != 0));
