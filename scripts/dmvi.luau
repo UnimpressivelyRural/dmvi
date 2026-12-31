@@ -15,7 +15,7 @@ local BUTTONS = "auto"
 local EDIT_KEY = "T"
 
 -- The same number as in the plugin. When they differ, one of the two files is old.
-local PAIR = 12
+local PAIR = 13
 local pair = 0 -- what the plugin says; test 1 and 2 said nothing
 
 local page_open = false
@@ -27,7 +27,7 @@ local want_open: string? = nil -- opened on the tick, not inside an event
 local want_style = 0
 local mine = 0 -- the style that is on the car for good, 0 when it isn't on the list
 -- After SAVE, until the plugin says how it went: the plate stays on the screen.
-type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean, side: number? }
+type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean, side: number?, mount: boolean? }
 local buying: Buying? = nil
 local pad_buttons = 0 -- the controller while typing, as the plugin reads it
 
@@ -133,6 +133,7 @@ end
 local BOTH, FRONT, BACK = 0, 1, 2
 local sides = false -- whether this car and this game let you choose
 local side_now = BACK -- how the car has it
+local mount_now = false -- whether the car has a plate mount, the frame that holds the plate
 -- Every plate style of the game, as the plugin finds them, by group. `extra`: no shop sells it,
 -- so it is free. `blank`: the game writes no text on it.
 type Style = { name: string, group: string, extra: boolean, blank: boolean, side: number }
@@ -246,6 +247,21 @@ local function side_pressed(kb: any): boolean
     kb.side_down = down
     return fresh
 end
+-- R2 on a controller, F2 on a keyboard: the plate mount on or off.
+local MOUNT_BIT = 0x10000
+local function mount_pressed(kb: any): boolean
+    local ok, key = pcall(vise.input.is_down, "F2")
+    local down = bit32.band(pad_buttons, MOUNT_BIT) ~= 0 or on_pad("R2") or (ok and key == true)
+    local fresh = down and kb.mount_down == false
+    kb.mount_down = down
+    return fresh
+end
+local function mount_of(kb: any): boolean
+    if kb.mount ~= nil then
+        return kb.mount
+    end
+    return mount_now
+end
 -- What the picked plate will be: what you chose, else as it is now, else as the game has it.
 local function side_of(kb: any): number
     local style = styles[kb.style]
@@ -285,6 +301,9 @@ local function plate_keys(kb: any)
             local is = side_of(self)
             self.side = if is == FRONT then BACK elseif is == BACK then BOTH else FRONT
             vise.events.emit("dmvi:pick", { i = self.style - 1, side = self.side })
+        end
+        if mount_pressed(self) then
+            self.mount = not mount_of(self)
         end
         local pressed = UI.input.pressed
         local move = nil
@@ -434,6 +453,29 @@ local function arrow(name: string, cx: number, cy: number, h: number, color: any
     end
     local w = h * a[3] / a[4]
     UI.draw.image(font, cx - w / 2, cy - h / 2, w, h, color, { a[1] / 1024, a[2] / 256, (a[1] + a[3]) / 1024, (a[2] + a[4]) / 256 })
+end
+
+-- The key or button in front of an option. L3 and R3 mean pressing a thumbstick in, which
+-- not everyone knows, so they are drawn as one. The picture is made further down.
+local stick_picture: ((number) -> any)? = nil
+local STICK = 44 -- its size on the screen
+local function draw_key(key: string, x: number, y: number, stick: boolean?)
+    local D = UI.draw
+    if stick and shown ~= "keyboard" and stick_picture ~= nil then
+        local scale = (D.state.screen_h or 1080) / D.height()
+        local px = math.clamp(math.floor(STICK * scale + 0.5), 8, 256)
+        local picture = stick_picture(px)
+        if picture then
+            -- on whole pixels, so it stays sharp
+            local left = math.floor((x + 21 - STICK / 2) * scale + 0.5) / scale
+            local top = math.floor((y - 13.5) * scale + 0.5) / scale
+            D.image(picture, left, top, px / scale, px / scale, PURE)
+            words(key, left + STICK / 2, top + 14.75, 10.5, INKY, "center")
+            return
+        end
+    end
+    D.round_rect(x, y - 5, 42, 30, 9, PURE)
+    words(key, x + 21, y + 3, 14, INKY, "center")
 end
 
 -- Where the plate's 8 letter boxes are, as shares of the plate, measured on the game's
@@ -588,8 +630,7 @@ local function draw_sets(self: any)
     local D = UI.draw
     local x, y = 60, 480
     local key = if shown == "keyboard" then "TAB" elseif sony then "L3" else "LS"
-    D.round_rect(x, y - 5, 42, 30, 9, PURE)
-    words(key, x + 21, y + 3, 14, INKY, "center")
+    draw_key(key, x, y, true)
     x += 60
     for _, extra in ipairs({ false, true }) do
         local lo, hi = set_ends(extra)
@@ -608,26 +649,43 @@ local function draw_sets(self: any)
     end
 end
 
--- Where the plate goes, on the right, with the button for it.
+-- The settings on the right mirror the sets on the left: the button at the edge of the
+-- screen, the title and the choices lined up beside it.
+type Choice = { text: string, on: boolean }
+local function draw_setting(y: number, key: string, stick: boolean, title: string, choices: { Choice })
+    local right = 1800
+    draw_key(key, right + 18, y, stick)
+    words(title, right, y, 20.6, GREY, "right")
+    y += 46
+    local x = right + 26
+    for _, c in ipairs(choices) do
+        x -= words(c.text, 0, 0, 20.6, GREY, nil, true) + 26
+    end
+    for _, c in ipairs(choices) do
+        local w = words(c.text, x, y, 20.6, if c.on then PURE else GREY)
+        if c.on then
+            UI.draw.rect(x, y + 30, w, 4, ORANGE)
+        end
+        x += w + 26
+    end
+end
+
+-- Where the plate goes. Level with the sets on the left.
 local function draw_sides(self: any)
     if not sides then
         return
     end
-    local D = UI.draw
-    local x, y = 1600, 550
-    local key = if shown == "keyboard" then "CTRL" elseif sony then "R3" else "RS"
-    D.round_rect(x, y - 5, 42, 30, 9, PURE)
-    words(key, x + 21, y + 3, 14, INKY, "center")
-    words("PLATE PLACEMENT", x + 60, y, 20.6, GREY)
-    y += 42
-    for _, side in ipairs({ { FRONT, "FRONT" }, { BACK, "BACK" }, { BOTH, "BOTH" } }) do
-        local on = side_of(self) == side[1]
-        local w = words(side[2] :: string, x, y, 20.6, if on then PURE else GREY)
-        if on then
-            D.rect(x, y + 30, w, 4, ORANGE)
-        end
-        x += w + 26
-    end
+    local side = side_of(self)
+    draw_setting(480, if shown == "keyboard" then "CTRL" elseif sony then "R3" else "RS", true, "PLATE PLACEMENT",
+        { { text = "FRONT", on = side == FRONT }, { text = "BACK", on = side == BACK }, { text = "BOTH", on = side == BOTH } })
+end
+
+-- And the frame around it, at both ends alike. As far under the row's arrow as the
+-- placement is over it, or in the placement's place.
+local function draw_mount(self: any)
+    local on = mount_of(self)
+    draw_setting(if sides then 612 else 480, if shown == "keyboard" then "F2" elseif sony then "R2" else "RT", false, "PLATE MOUNT",
+        { { text = "ON", on = on }, { text = "OFF", on = not on } })
 end
 
 local function draw_styles(self: any)
@@ -670,6 +728,7 @@ local function draw_styles(self: any)
     draw_progress(i, lo, hi)
     draw_sets(self)
     draw_sides(self)
+    draw_mount(self)
     -- its name, set like the title at the top
     local style = styles[i]
     if style ~= nil then
@@ -829,9 +888,10 @@ local function open_keyboard(value: string, style: number)
             end
             local kb = keyboard
             buying = { text = text, style = if kb ~= nil then kb.style else 0, t = 0, sure = false, first = if kb ~= nil then kb.first else nil, down = true,
-                side = if kb ~= nil then side_of(kb) else nil }
+                side = if kb ~= nil then side_of(kb) else nil, mount = if kb ~= nil then mount_of(kb) else nil }
             vise.events.emit("dmvi:done", { text = text, i = if kb ~= nil then kb.style - 1 else -1,
-                side = if kb ~= nil and sides and kb.side ~= nil then kb.side else -1 })
+                side = if kb ~= nil and sides and kb.side ~= nil then kb.side else -1,
+                mount = if kb == nil or kb.mount == nil then -1 elseif kb.mount then 1 else 0 })
         end,
     })
     plate_keys(keyboard)
@@ -890,6 +950,7 @@ vise.events.on("dmvi:open", function(p: any)
         hints_at = CORNER
         want_style = (tonumber(p.i) or -1) + 1
         sides, side_now = p.sides == true, tonumber(p.side) or BACK
+        mount_now = tonumber(p.mount) == 1
     end
 end)
 
@@ -932,7 +993,10 @@ vise.events.on("dmvi:result", function(p: any)
     elseif p.bought == true then
         local name = if bought ~= nil and styles[bought.style] ~= nil then styles[bought.style].name else "Plate"
         local paid = tonumber(p.paid) or 0
-        say(name .. (if paid > 0 then " bought for $" .. string.format("%d", paid) else " is on your car") .. ". Plate set to " .. tostring(p.text), 5)
+        if p.mount ~= nil then -- your own plate, with another mount
+            name = "Plate mount " .. (if tonumber(p.mount) == 1 then "on" else "off")
+        end
+        say(name .. (if paid > 0 then " bought for $" .. string.format("%d", paid) elseif p.mount ~= nil then "" else " is on your car") .. ". Plate set to " .. tostring(p.text), 5)
     elseif p.fitted == true then
         local style = if bought ~= nil then styles[bought.style] else nil
         say((if style ~= nil then style.name else "Plate") .. " is on your car. " ..
@@ -945,7 +1009,7 @@ UI.hud(function(dt: number)
     if buying ~= nil then
         buying.t += dt
         draw_screen({ value = buying.text, max = #buying.text, style = buying.style, t = 1, rows = {}, row = 0, col = 0, on_styles = false,
-            first = buying.first, side = buying.side })
+            first = buying.first, side = buying.side, mount = buying.mount })
     end
 end)
 
@@ -987,6 +1051,48 @@ local SIGNS: { [string]: (number, number, number) -> number } = {
     end,
 }
 
+-- A thumbstick from the side, with an arrow pressing it in. How far a point is outside each
+-- part, in a picture 44 wide and high, x from the middle.
+local STICK_PARTS: { { any } } = {
+    { GREY, function(x, y) -- the stem
+        return math.max(x - 6 - (y - 27.5) * 2 / 9, y - 37, 27 - y)
+    end },
+    { ORANGE, function(x, y) -- the arrow
+        return math.max(0.5 - y, (8 * x + 7 * (y - 8.5)) / 10.63)
+    end },
+    { PURE, function(x, y) -- the cap
+        local a, b = x - 12, math.abs(y - 20) - 2.5
+        return math.sqrt(math.max(a, 0) ^ 2 + math.max(b, 0) ^ 2) + math.min(math.max(a, b), 0) - 5
+    end },
+    { PURE, function(x, y) -- the dome it stands in
+        local v = y - 43.5
+        local k = math.sqrt((x / 20) ^ 2 + (v / 11) ^ 2)
+        return math.max(v, k * (k - 1) / math.max(math.sqrt((x / 400) ^ 2 + (v / 121) ^ 2), 0.001))
+    end },
+}
+local function paint_stick(out: buffer, px: number, from: number, to: number)
+    local k = STICK / px
+    for j = from, to do
+        for i = 0, px - 1 do
+            local x, y = math.abs((i + 0.5) * k - STICK / 2), (j + 0.5) * k
+            local r, g, b, a = 255, 255, 255, 0
+            for _, part in ipairs(STICK_PARTS) do
+                local on = math.clamp(0.5 - part[2](x, y) / k, 0, 1)
+                if on > 0 then
+                    local c, sum = part[1], on + a * (1 - on)
+                    local t = on / sum
+                    r, g, b, a = r + (c[1] - r) * t, g + (c[2] - g) * t, b + (c[3] - b) * t, sum
+                end
+            end
+            local at = (j * px + i) * 4
+            buffer.writeu8(out, at, math.floor(r + 0.5))
+            buffer.writeu8(out, at + 1, math.floor(g + 0.5))
+            buffer.writeu8(out, at + 2, math.floor(b + 0.5))
+            buffer.writeu8(out, at + 3, math.floor(a * 255 + 0.5))
+        end
+    end
+end
+
 -- VISE stops a script that does too much in one tick, so a picture is made a few rows at
 -- a time, over several ticks.
 local PIXELS_PER_TICK = 400
@@ -994,6 +1100,12 @@ type Job = { id: string, name: string, px: number, out: buffer, row: number }
 local jobs: { Job } = {}
 local function paint_rows(job: Job, rows: number)
     local px, out = job.px, job.out
+    if job.name == "stick" then
+        rows = math.max(1, rows // 2) -- more work for each point
+        paint_stick(out, px, job.row, math.min(job.row + rows, px) - 1)
+        job.row += rows
+        return
+    end
     local far = SIGNS[job.name]
     for j = job.row, math.min(job.row + rows, px) - 1 do
         for i = 0, px - 1 do
@@ -1025,6 +1137,9 @@ local function sign_picture(name: string, px: number): any
         table.insert(jobs, { id = id, name = name, px = px, out = buffer.create(px * px * 4), row = 0 })
     end
     return signs[id]
+end
+stick_picture = function(px: number): any
+    return sign_picture("stick", px)
 end
 
 -- Each tick: a few rows of the next picture, or handing it to the game.
@@ -1146,7 +1261,7 @@ UI.hud(function(dt: number)
                 error(err, 0)
             end
         end
-        if sony and shown ~= "keyboard" then -- ready before the keyboard needs them
+        if sony then
             local scale = (Draw.state.screen_h or 1080) / Draw.height()
             sign_picture("btn_y", math.clamp(math.floor(HINT.button * scale + 0.5), 8, 256))
             for _, name in ipairs({ "btn_a", "btn_y", "btn_b" }) do
@@ -1199,7 +1314,13 @@ local block_left = 0
 vise.on_tick(function(dt: number)
     clock += dt
     UI.tick(dt)
-    if page_open and sony then
+    -- The thumbstick is for every controller, and made long before the shop: DMVI can be opened
+    -- as soon as you are there.
+    if clock > 5 then
+        local scale = (Draw.state.screen_h or 1080) / Draw.height()
+        sign_picture("stick", math.clamp(math.floor(STICK * scale + 0.5), 8, 256))
+    end
+    if page_open or #jobs > 0 then
         make_signs()
     end
     watch_key(EDIT_KEY, "dmvi:key")

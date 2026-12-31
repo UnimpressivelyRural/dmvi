@@ -8,6 +8,9 @@
 // checks where it is. BUY is only pressed once the right plate is on the car and has been for
 // a moment. No game or Windows code in here.
 //
+// The shop's own option for the plate mount (up on the D-pad) is worked in the same way, before
+// BUY. It is sold together with the plate, and the shop only keeps what was bought.
+//
 // While you browse in DMVI the shop is led along to the plate you look at (`follow`), with
 // the same presses but without BUY. So it is mostly there already when you do buy.
 #pragma once
@@ -20,7 +23,7 @@
 namespace shop_buy {
 
 // Buttons, as XInput has them.
-enum Button : uint32_t { kLeft = 0x0004, kRight = 0x0008, kPrevGroup = 0x0100, kNextGroup = 0x0200, kBuy = 0x1000 };
+enum Button : uint32_t { kUp = 0x0001, kLeft = 0x0004, kRight = 0x0008, kPrevGroup = 0x0100, kNextGroup = 0x0200, kBuy = 0x1000 };
 
 // Where a plate is in the shop: which group and which place in it. -1: not known.
 struct Place { int group = -1, index = -1; };
@@ -31,6 +34,7 @@ struct Sees {
     uint32_t status = 0; // the shop's word under the plates ("Applied", "Not owned"), as a number. 0: not found
     int64_t money = -1;  // wallet and bank together. -1: not known
     bool cancel = false; // the player wants to stop
+    int mount = -1;      // around the plate: 1 something, 0 nothing, -1 no part at all
 };
 
 enum class End { none, bought, cancelled, not_found, not_sold, no_controller };
@@ -80,6 +84,8 @@ public:
         if (worn != 0) worn_ = worn, since_ = since, first_ = false;
         buying_ = true;
     }
+    // After begin: with the shop's plate mount on or off. -1: as it is.
+    void mount(int on) { mount_ = on, ups_ = 0; }
     // Leads the shop to this plate and stays there. Can be called again with another one.
     void follow(double now, uint32_t want, uint32_t applied) {
         if (busy()) return;
@@ -104,6 +110,12 @@ public:
             else if (now - pressed_ > kLoads) missed();
             return End::none;
         case Step::row: return row(now, s);
+        case Step::mount:
+            if (s.mount == mount_ || now - pressed_ > 1) {
+                if (s.mount == mount_) pressed_ = now; // the word under the plates changes too
+                step_ = Step::look;
+            }
+            return End::none;
         case Step::tabs: return tabs(now, s);
         case Step::pay:
             if (sold(s)) {
@@ -129,7 +141,7 @@ public:
     }
 
 private:
-    enum class Step { idle, look, moved, row, tabs, pay, settle };
+    enum class Step { idle, look, moved, row, tabs, mount, pay, settle };
 
     void start(double now, uint32_t want, uint32_t applied) {
         want_ = want;
@@ -141,6 +153,7 @@ private:
         first_ = true;
         turn_ = misses_ = presses_ = tries_ = 0;
         after_ = 0;
+        mount_ = -1, ups_ = 0;
         visits_.clear();
         paid_ = 0;
     }
@@ -224,7 +237,19 @@ private:
                 return End::none;
             }
             if (!buying_) return End::none; // only led here
-            if (on < 0.12 || now - pressed_ < kSure) return End::none;
+            if (on < 0.12 || now - pressed_ < (ups_ > 0 ? 0.7 : kSure)) return End::none;
+            if (mount_ >= 0 && s.mount != mount_ && (s.mount >= 0 || mount_ == 1 || ups_ > 0)) {
+                if (ups_ < 3) {
+                    ++ups_;
+                    pressed_ = now;
+                    step_ = Step::mount;
+                    log("shop: plate mount");
+                    press(kUp, 0.05);
+                    return End::none;
+                }
+                log("shop: the plate mount doesn't change");
+                mount_ = -1;
+            }
             if (s.status != 0 && s.status == applied_) { // it is yours already
                 log("shop: this plate is on the car already");
                 return over(End::bought);
@@ -265,6 +290,7 @@ private:
     uint32_t want_ = 0, after_ = 0, applied_ = 0, worn_ = 0, before_ = 0;
     double began_ = 0, since_ = 0, pressed_ = -10, sold_at_ = 0;
     bool first_ = true, buying_ = false;
+    int mount_ = -1, ups_ = 0; // how the plate mount should be, and the presses for it
     int turn_ = 0, last_ = 1, misses_ = 0, presses_ = 0, tries_ = 0, group_ = -2;
     int at_ = 0, goal_ = 0; // where in the row it should be by now; groups still to go, and to which
     int64_t money_ = -1, paid_ = 0;

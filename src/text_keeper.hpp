@@ -45,6 +45,9 @@ struct Game {
     // Front, back or both: whether the car has been fitted like that, and doing it.
     virtual bool sided(Id, uint32_t, int) { return true; }
     virtual void turn(Id, uint32_t, const std::string&, int) {}
+    // The plate's holder: whether it is there as wanted, and putting it on or taking it off.
+    virtual bool held(Id, int) { return true; }
+    virtual void hold(Id, int) {}
 };
 
 class Keeper {
@@ -59,13 +62,15 @@ public:
         const bool none = text.empty() || text == kPlaceholder;
         const uint32_t shop = old != nullptr ? old->shop : 0;
         const std::string shop_text = old != nullptr ? old->shop_text : "";
-        const int side = old != nullptr ? old->side : -1;
+        const int side = old != nullptr ? old->side : -1, holder = old != nullptr ? old->holder : -1;
+        const uint32_t mount = old != nullptr ? old->mount : 0;
         if (old != nullptr ? old->text == text : none) return false;
         std::erase_if(cars_, [&](const Car& c) { return c.model == model && c.plate == plate; });
-        if (!none) cars_.push_back({model, plate, text, shop, shop_text, side});
+        if (!none) cars_.push_back({model, plate, text, shop, shop_text, side, holder, mount});
         if (cars_.size() > kMost) cars_.erase(cars_.begin());
         looked_.clear();
         met_.clear();
+        held_.clear();
         return true;
     }
     // What the shop has written down for a car that wears a plate it doesn't sell. A save
@@ -94,6 +99,26 @@ public:
         const Car* const c = find(model, plate);
         return c != nullptr ? c->side : -1;
     }
+    // The plate's holder: 0 off, 1 on, -1 as the car has it.
+    // has: the one in the slot now, to put back the same one later.
+    bool holder(uint64_t model, uint32_t plate, int on, uint32_t has = 0) {
+        for (Car& c : cars_) {
+            if (c.model != model || c.plate != plate || (c.holder == on && (has == 0 || has == c.mount))) continue;
+            c.holder = on;
+            if (has != 0) c.mount = has;
+            held_.clear();
+            return true;
+        }
+        return false;
+    }
+    uint32_t had_holder(uint64_t model, uint32_t plate) const {
+        const Car* const c = find(model, plate);
+        return c != nullptr ? c->mount : 0;
+    }
+    int holder_of(uint64_t model, uint32_t plate) const {
+        const Car* const c = find(model, plate);
+        return c != nullptr ? c->holder : -1;
+    }
     bool any_side() const {
         return std::any_of(cars_.begin(), cars_.end(), [](const Car& c) { return c.side >= 0; });
     }
@@ -121,7 +146,10 @@ public:
         char b[80];
         for (const Car& c : cars_) {
             std::snprintf(b, sizeof b, "%016llX %08X %08X ", static_cast<unsigned long long>(c.model), c.plate, c.shop);
-            all += b + c.text + "|" + c.shop_text + (c.side < 0 ? "" : "|" + std::to_string(c.side)) + "\r\n";
+            char m[16] = "";
+            if (c.mount != 0) std::snprintf(m, sizeof m, ":%08X", c.mount);
+            all += b + c.text + "|" + c.shop_text + (c.side < 0 && c.holder < 0 ? "" : "|" + (c.side < 0 ? "-" : std::to_string(c.side))) +
+                   (c.holder < 0 ? "" : "|" + std::to_string(c.holder) + m) + "\r\n";
         }
         return all;
     }
@@ -138,11 +166,15 @@ public:
             const auto bar = s.find('|');
             const auto more = bar == s.npos ? s.npos : s.find('|', bar + 1);
             const int side = more != s.npos && more + 1 < s.size() && s[more + 1] >= '0' && s[more + 1] <= '2' ? s[more + 1] - '0' : -1;
+            const auto last = more == s.npos ? s.npos : s.find('|', more + 1); // beta 3 had none
+            const int holder = last != s.npos && last + 1 < s.size() && (s[last + 1] == '0' || s[last + 1] == '1') ? s[last + 1] - '0' : -1;
+            unsigned mount = 0;
+            if (holder >= 0) (void)std::sscanf(s.c_str() + last + 2, ":%8X", &mount);
             const std::string shop_text = bar == s.npos ? "" : clean(s.substr(bar + 1, more == s.npos ? s.npos : more - bar - 1));
             s.resize(std::min(bar, s.size()));
             (void)remember(model, plate, clean(s.substr(now ? 35 : 26)));
             for (Car& c : cars_)
-                if (now && c.model == model && c.plate == plate) c.shop = shop, c.shop_text = shop_text, c.side = side;
+                if (now && c.model == model && c.plate == plate) c.shop = shop, c.shop_text = shop_text, c.side = side, c.holder = holder, c.mount = mount;
         }
     }
 
@@ -154,18 +186,20 @@ public:
         const bool lost = drawn.exchange(false, std::memory_order_relaxed); // the next drawing says so again
         const bool extra = std::any_of(cars_.begin(), cars_.end(), [](const Car& c) { return c.shop != 0; });
         const bool sided = any_side();
-        if (!lost && !extra && !sided) return;
+        const bool holders = std::any_of(cars_.begin(), cars_.end(), [](const Car& c) { return c.holder >= 0; });
+        if (!lost && !extra && !sided && !holders) return;
         const std::vector<Id> all = game.cars();
         if (extra && put_back(t, game, all, log)) return;
         if (sided && sides(t, game, all, log)) return;
+        if (holders && hold(t, game, all, log)) return;
         if (lost) texts(t, game, all, log);
     }
 
 private:
-    struct Car { uint64_t model; uint32_t plate; std::string text; uint32_t shop = 0; std::string shop_text; int side = -1; };
+    struct Car { uint64_t model; uint32_t plate; std::string text; uint32_t shop = 0; std::string shop_text; int side = -1, holder = -1; uint32_t mount = 0; };
     struct Looked { Id car; int times; double next; };
     struct Met { Id car; int reads = 0, puts = 0; double next = 0; };
-    std::vector<Met> met_, turned_;
+    std::vector<Met> met_, turned_, held_;
 
     // The game can bring a car back with the plate its shop had written down, in place of the
     // one no shop sells. The text tells that it is this car.
@@ -225,6 +259,32 @@ private:
             met->reads = 0;
             log("a car came back with " + hex(on) + " and " + is + ": the plate goes " + (car->side == 0 ? "front and back" : car->side == 1 ? "on the front" : "on the back") + " again");
             game.turn(id, on, car->text, car->side);
+            return true;
+        }
+        return false;
+    }
+    // The shop and the game put the holder back as they had written it down.
+    template <class Log> bool hold(double t, Game& game, const std::vector<Id>& all, Log&& log) {
+        for (const Id id : all) {
+            const uint64_t model = game.model(id);
+            if (std::none_of(cars_.begin(), cars_.end(), [&](const Car& c) { return c.model == model && c.holder >= 0; })) continue;
+            const uint32_t on = game.plate(id);
+            const Car* const car = find(model, on);
+            if (car == nullptr || car->holder < 0) continue;
+            auto met = std::find_if(held_.begin(), held_.end(), [&](const Met& m) { return m.car == id; });
+            if (met == held_.end()) {
+                if (held_.size() >= 64) held_.erase(held_.begin());
+                met = held_.insert(held_.end(), Met{id});
+                met->next = t + 1;
+            }
+            if (t < met->next || met->reads >= 6 || met->puts >= 4 || game.held(id, car->holder)) continue;
+            met->next = t + 2;
+            ++met->reads;
+            if (game.text(id) != car->text) return true; // another one, or its text isn't back yet
+            ++met->puts;
+            met->reads = 0;
+            log("a car with " + hex(on) + " and " + car->text + ": the plate mount goes " + (car->holder != 0 ? "on" : "off") + " again");
+            game.hold(id, car->holder);
             return true;
         }
         return false;

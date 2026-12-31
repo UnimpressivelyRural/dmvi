@@ -7,6 +7,10 @@
 // it is told of the mark or not, and the choice itself, such as which shape fits, stays the
 // game's. Nothing in the game's lists is changed, and no other car either.
 //
+// The holder is a part of its own with pieces for both ends, chosen in the same way. So it is
+// told the same as the plate that is on the car, or the front one would stay on without its
+// plate. If the game doesn't fit it again after the plate, the plugin has to make it.
+//
 // Found by reading the game's own code (1.0.2.1), with VISE's notes (MIT) on parts and what
 // they are made of. If the game doesn't look like that, there is no choice, as before.
 #pragma once
@@ -32,6 +36,7 @@ constexpr uint8_t kVehicleIs[45] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x
 constexpr uint8_t kPartsIs[75] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D, 0x79, 0x5E, 0xD5, 0x05, 0x48, 0x8B, 0x05, 0x7E, 0x5E, 0xD5, 0x05, 0x83, 0xC1, 0x1E, 0x0F, 0xB7, 0x04, 0x48, 0x48, 0x3D, 0xFF, 0xFF, 0x00, 0x00, 0x74, 0x17, 0x48, 0x8B, 0x0D, 0x78, 0x5E, 0xD5, 0x05, 0x48, 0x0F, 0xAF, 0x81, 0xE8, 0x01, 0x00, 0x00, 0x48, 0x03, 0x81, 0xE0, 0x01, 0x00, 0x00, 0xC3, 0x31, 0xC0, 0xC3};
 constexpr uint32_t kTag = 0x0B;                      // the kind of trait that gives a car a mark
 constexpr uint32_t kMarked[] = {0xFB4FAD78, 0x53053264, 0xC50BCB75, 0xF37E8423, 0x1116D187}; // plates that go on both ends
+constexpr uint32_t kPlateSlot = 0xA239AC32, kHolderSlot = 0xE6190438;
 constexpr uint32_t kNoFront = 0x8B99F1D5;            // the one plate without a front piece
 
 // Where the game puts this plate by itself.
@@ -53,6 +58,9 @@ struct Mine {
     std::atomic<uint32_t> plate{0};
     std::atomic<int> side{kAsItIs};
     std::atomic<int> done{0}; // the game has put it on like that since
+    std::atomic<bool> worn{false};   // the last plate that was put on this car
+    std::atomic<bool> holder{false}; // the holder was put on since, so it goes with it
+    std::atomic<int> tries{0};       // how often the plugin had it put on again
     vise::NativeHandle whose{}; // only for the plugin's side
 };
 inline Mine mine[48];
@@ -64,24 +72,49 @@ struct Choice { std::atomic<uint32_t> plate{0}, plain{0}, marked{0}, piece{0}; s
 inline Choice choices[32];
 inline std::atomic<uint32_t> choice_head{0};
 inline thread_local Mine* now_on = nullptr;
+inline thread_local uint32_t now_part = 0; // the plate or the holder
 inline thread_local bool front_on = false;
+inline uint32_t slot_of(U item) {
+    U what = 0;
+    uint32_t slot = 0;
+    return get(item + 0x10, what) && what != 0 && get(what + 0x0C, slot) ? slot : 0;
+}
 
 inline U on_fit(U car, U b, U item, U d, U e, U f, U g, U h, U i, U j, U k) {
     Mine* const was = now_on;
+    const uint32_t part_was = now_part;
     const bool front_was = front_on;
-    now_on = nullptr, front_on = false;
+    now_on = nullptr, now_part = 0, front_on = false;
+    bool known = false, holder = false;
     if (item != 0) {
         const uint32_t id = *reinterpret_cast<const uint32_t*>(item + 0x20);
-        for (Mine& m : mine)
-            if (m.plate.load(std::memory_order_relaxed) == id) {
-                if (car != 0 && m.car.load(std::memory_order_acquire) == car) now_on = &m;
-                else if (car == 0) elsewhere.fetch_add(1, std::memory_order_relaxed);
-                else if (m.car.load(std::memory_order_relaxed) != 0) others.fetch_add(1, std::memory_order_relaxed), other.store(car, std::memory_order_relaxed);
+        for (Mine& m : mine) {
+            const bool here = car != 0 && m.car.load(std::memory_order_acquire) == car;
+            known = known || here;
+            if (m.plate.load(std::memory_order_relaxed) != id) continue;
+            if (here) now_on = &m;
+            else if (car == 0) elsewhere.fetch_add(1, std::memory_order_relaxed);
+            else if (m.car.load(std::memory_order_relaxed) != 0) others.fetch_add(1, std::memory_order_relaxed), other.store(car, std::memory_order_relaxed);
+        }
+        const uint32_t slot = !known ? 0 : now_on != nullptr ? kPlateSlot : slot_of(item);
+        if (slot == kPlateSlot) {
+            for (Mine& m : mine) {
+                if (m.car.load(std::memory_order_acquire) != car) continue;
+                const bool on = &m == now_on;
+                if (m.worn.exchange(on) != on) m.holder.store(false), m.tries.store(0);
             }
+        } else if (slot == kHolderSlot) {
+            for (Mine& m : mine)
+                if (m.car.load(std::memory_order_acquire) == car && m.worn.load()) now_on = &m, holder = true;
+        }
+        if (now_on != nullptr) now_part = id;
     }
     const U r = fit(car, b, item, d, e, f, g, h, i, j, k);
-    if (now_on != nullptr) now_on->done.fetch_add(1);
-    now_on = was, front_on = front_was;
+    if (now_on != nullptr) {
+        if (holder) now_on->holder.store(true);
+        else now_on->done.fetch_add(1);
+    }
+    now_on = was, now_part = part_was, front_on = front_was;
     return r;
 }
 struct Tags {
@@ -115,7 +148,7 @@ inline void on_choose(U trait, uint32_t* out, U tags) {
     }
     const auto tell = [&](uint32_t piece) {
         Choice& c = choices[choice_head.fetch_add(1) % std::size(choices)];
-        c.plate = now_on->plate.load(), c.side = side, c.plain = plain, c.marked = marked, c.piece = piece;
+        c.plate = now_part, c.side = side, c.plain = plain, c.marked = marked, c.piece = piece;
     };
     if (marked != 0 && plain == 0) { // this is about the front one
         front_on = side != kBack;
@@ -181,6 +214,9 @@ inline bool set(vise::NativeHandle car, uint32_t plate, int side) {
     m->plate.store(plate);
     m->side.store(side);
     m->done.store(0);
+    m->worn.store(false);
+    m->holder.store(false);
+    m->tries.store(0);
     m->whose = car;
     m->car.store(at, std::memory_order_release);
     return true;
@@ -191,6 +227,29 @@ inline bool is(vise::NativeHandle car, uint32_t plate, int side) {
     if (at == 0) return false;
     const Mine* m = entry(at, plate);
     return m != nullptr ? m->side.load() == side && m->done.load() > 0 : side == by_itself(plate);
+}
+// A car whose plate was put on your way, but not yet its holder. False: none.
+inline bool holder_due(vise::NativeHandle& car) {
+    for (Mine& m : mine) {
+        const U at = m.car.load();
+        if (at == 0 || !m.worn.load() || m.holder.load() || m.done.load() == 0 || m.tries.load() >= 3 || car_of(m.whose) != at) continue;
+        m.tries.fetch_add(1);
+        car = m.whose;
+        return true;
+    }
+    return false;
+}
+// There is nothing to put on again, or it can't be: until another plate goes on.
+inline void no_holder(vise::NativeHandle car) {
+    const U at = car_of(car);
+    for (Mine& m : mine)
+        if (at != 0 && m.car.load() == at && m.worn.load()) m.tries.store(3);
+}
+inline bool holder_done(vise::NativeHandle car) {
+    const U at = car_of(car);
+    for (const Mine& m : mine)
+        if (at != 0 && m.car.load() == at && m.worn.load()) return m.holder.load();
+    return true; // nothing was chosen for this one
 }
 // For the log, when it didn't work.
 inline std::string seen(vise::NativeHandle car) {

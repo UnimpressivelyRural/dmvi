@@ -40,7 +40,7 @@ namespace {
 constexpr uint64_t kItemsForSlot = 0x0E0FD900737C79F8ull, kItemsOnVehicle = 0xA94B764BC661FD57ull,
                    kShopExit = 0xD7E9B1D714DD08B9ull;
 constexpr uint32_t kYButtons[] = {0xD596CFB0u, 0x771D6E13u, 0x7C0162C0u};
-constexpr char kVersion[] = "1.0.0-beta.3";
+constexpr char kVersion[] = "1.0.0-beta.4";
 constexpr uint32_t kRing = 4096;
 constexpr uint16_t kAllButtons = 0xFFFF;
 
@@ -80,6 +80,19 @@ struct State {
         double at = 0;
         std::string text;
     } turn;
+    // The plate's holder, put on once more after its plate.
+    struct Holder {
+        vise::NativeHandle car{};
+        uint32_t item = 0, was = 0; // to put on, 0 for none; the one before
+        int step = 0, tries = 0;
+        double at = 0;
+        bool busy = false;
+    } holder;
+    bool shop_holder = false;              // the shop's own option was used since
+    double hold_at = 0;                    // after saving: time to see to the holder
+    uint32_t buy_had = 0;                  // the mount before
+    bool buy_own = false;                  // only the mount or the side is bought, for the plate you have
+    int apply_holder = -1, buy_holder = -1; // as chosen on DMVI's screen
     struct Again { vise::NativeHandle car; std::string text; double from, at; int step; };
     std::vector<Again> again;         // texts to write once more
     bool wrote = false;               // on this visit
@@ -350,7 +363,7 @@ void VISE_CALL on_done(void*, vise_str_view_t, vise_str_view_t p) {
         const auto k = s.find("\"text\"");
         const auto a = k == s.npos ? k : s.find('"', k + 6);
         const auto b = a == s.npos ? a : s.find('"', a + 1);
-        if (b != s.npos) g->apply = clean(s.substr(a + 1, b - a - 1)), g->apply_style = number(s, "i", -1), g->apply_side = number(s, "side", -1);
+        if (b != s.npos) g->apply = clean(s.substr(a + 1, b - a - 1)), g->apply_style = number(s, "i", -1), g->apply_side = number(s, "side", -1), g->apply_holder = number(s, "mount", -1);
     } catch (...) {}
 }
 
@@ -360,7 +373,7 @@ const char* pad_name() {
 // Goes up when the plugin and the script change what they tell each other. The script has
 // the same number, and says so when they differ: a changed script is read while the game
 // runs, a plugin only when it starts.
-constexpr int kPair = 12;
+constexpr int kPair = 13;
 void send_page() {
     send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\",\"pair\":" + std::to_string(kPair) + "}");
 }
@@ -585,7 +598,7 @@ void say_again(vise::NativeHandle car, const std::string& text) {
     if (g->again.size() < 8) g->again.push_back({car, text, now(), now() + kAgain[0], 0});
 }
 void write_again(double t) {
-    if (g->fit != 0 || g->turn.plate != 0 || g->buyer.paying()) return;
+    if (g->fit != 0 || g->turn.plate != 0 || g->holder.busy || g->buyer.paying()) return;
     const auto a = std::find_if(g->again.begin(), g->again.end(), [&](const auto& x) { return t >= x.at; });
     if (a == g->again.end()) return;
     const vise::game::NativeInvoker inv(g->host);
@@ -634,6 +647,134 @@ void turn_plate(double t) {
         else say_again(u.car, u.text);
         if (u.car == g->vehicle && g->page.open) g->check_text = u.text, g->check_at = t + 0.5, g->check_left = 3;
         u.plate = 0;
+    }
+}
+
+// ---- the plate's holder, which the shop calls plate mount ----
+
+// The slot takes frames and mounts of many kinds. The shop's own "off" is one too: "Basic Plate
+// Mount", for cars and for motorcycles, which has nothing around the plate. The others count as
+// on. kHolders are for a car that isn't known to have had one: "Basic Plate Frame", as the game
+// itself puts on cars, and the other one of that name, which should be the one for motorcycles.
+constexpr uint32_t kHolders[] = {0xFAE7257C, 0xB7494FF0}, kBare[] = {0x00D34C67, 0xFF32A607};
+bool is_holder(uint32_t item) { return item != 0 && item != kBare[0] && item != kBare[1]; }
+uint32_t in_slot(vise::NativeHandle car, uint32_t slot) {
+    return vise::game::NativeInvoker(g->host).call<uint32_t>(vise::natives::VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE, car, slot);
+}
+// had: the one that was there before.
+void remember_holder(uint32_t plate, int on, uint32_t had = 0) {
+    const uint32_t has = in_slot(g->vehicle, plate_sides::kHolderSlot);
+    if (on >= 0 && g->keeper.holder(model_of(g->vehicle), plate, on, is_holder(has) ? has : is_holder(had) ? had : 0)) save_cars();
+}
+// on: 1 puts it on, 0 the bare one, as the shop does, 2 puts on once more what is there.
+void turn_to_holder(double t, vise::NativeHandle car, int on) {
+    const uint32_t has = in_slot(car, plate_sides::kHolderSlot);
+    const uint32_t plate = in_slot(car, plate_styles::kSlot), had = g->keeper.had_holder(model_of(car), plate);
+    const bool bike = extra_plates::bike_size(plate, true) == 1;
+    if (on == 0 && !is_holder(has)) return;
+    g->holder = {car, on == 0 ? kBare[bike] : on == 2 || is_holder(has) ? has : had != 0 ? had : kHolders[bike], has, 0, 0, t, true};
+}
+// The game keeps the holder's front piece when the plate there goes, and doesn't put one there
+// for a plate that came by your choice. So the holder goes on again after its plate. In the
+// shop, which writes down what it sees, only a while after you saved.
+// The shop's own option changes the car at once, but the shop only keeps it when it is bought
+// there. So DMVI's screen shows what is on the car, and it becomes your choice for that plate
+// when you save there, when it is bought, or when it is still like that after the page closed.
+// The shop also puts back the mount it has written down, when the page opens and with each
+// plate you look at: that alone is not a choice.
+void holder_from_shop(uint32_t plate, bool on) {
+    const int was = g->keeper.holder_of(model_of(g->vehicle), plate);
+    if (was < 0 || was == int(on)) return;
+    line(std::string("the plate mount was turned ") + (on ? "on" : "off") + " in the shop, that counts now");
+    remember_holder(plate, on);
+}
+void watch_holder(double t) {
+    static double next = 0, calm = 0, closed = 0;
+    static uint32_t last = 0, last_plate = 0;
+    static int64_t money = -1;
+    static bool known = false, opened = false;
+    if (g->holder.busy) return void((known = g->shop_holder = false)); // that is DMVI itself
+    const auto plate_on = [] { const uint32_t on = in_slot(g->vehicle, plate_styles::kSlot); return on != 0 ? on : g->mine; };
+    if (!g->page.open) {
+        if (closed == 0) closed = t;
+        known = false;
+        if (!opened || (g->in_shop && t < closed + 0.6)) return;
+        opened = false;
+        const uint32_t has = in_slot(g->vehicle, plate_sides::kHolderSlot), plate = g->keep != 0 ? g->keep : plate_on();
+        if (std::exchange(g->shop_holder, false) && has == last) return holder_from_shop(plate, is_holder(has));
+        // The shop has put its own on again. Yours follows at once, not only when you drive.
+        if (const int want = g->keeper.holder_of(model_of(g->vehicle), plate); g->in_shop && want >= 0 && is_holder(has) != (want != 0)) {
+            line(std::string("the shop turned the plate mount ") + (want != 0 ? "off" : "on") + ", yours goes on again");
+            turn_to_holder(t, g->vehicle, want);
+        }
+        return;
+    }
+    opened = true;
+    if (closed != 0) closed = 0, calm = t + 0.6, known = false;
+    if (g->fit != 0 || g->turn.plate != 0 || g->buyer.busy()) return void((known = false, calm = t + 0.6));
+    if (t < next) return;
+    next = t + 0.1;
+    const uint32_t has = in_slot(g->vehicle, plate_sides::kHolderSlot), plate = plate_on();
+    const int64_t have = wallet::all();
+    if (plate != last_plate) known = false, calm = t + 0.6;
+    last_plate = plate;
+    if (t < calm) return void(last = has);
+    if (known && has != last) {
+        line("the shop changed the plate mount: " + (last != 0 ? item_name(last) : "none") + ", now " + (has != 0 ? item_name(has) : "none"));
+        g->shop_holder = true;
+        g->status_tries = 0; // the shop's word may be another one now
+    } else if (known && have >= 0 && money >= 0 && have < money) {
+        line("paid in the shop: " + std::to_string(money - have) + ", the plate mount is " + (has != 0 ? item_name(has) : "none"));
+        if (g->shop_holder) holder_from_shop(plate, is_holder(has));
+    }
+    last = has, known = true, money = have;
+}
+void turn_holder(double t) {
+    auto& u = g->holder;
+    if (g->fit != 0 || g->turn.plate != 0 || g->buyer.busy() || g->buyer.following()) return;
+    if (!u.busy) {
+        const bool saved = g->hold_at > 0 && t >= g->hold_at;
+        if (saved) {
+            g->hold_at = 0;
+            if (const int want = g->keeper.holder_of(model_of(g->vehicle), in_slot(g->vehicle, plate_styles::kSlot));
+                want >= 0 && is_holder(in_slot(g->vehicle, plate_sides::kHolderSlot)) != (want != 0))
+                return turn_to_holder(t, g->vehicle, want);
+        }
+        static double next = 0;
+        const bool shop = g->page.open || g->in_shop;
+        if (shop ? !saved : t < next) return;
+        next = t + 0.5;
+        vise::NativeHandle car{};
+        if (!plate_sides::works() || !plate_sides::holder_due(car)) return;
+        if (in_slot(car, plate_sides::kHolderSlot) == 0) return plate_sides::no_holder(car);
+        return turn_to_holder(t, car, 2);
+    }
+    if (t < u.at) return;
+    ShopCar car;
+    const vise::game::Vehicle v(car.inv, u.car);
+    if (!v.valid() || !v.exists()) return void(u.busy = false);
+    const uint32_t on = in_slot(u.car, plate_sides::kHolderSlot);
+    if (u.step == 0) {
+        if (on != 0) car.put(on, 0, u.car);
+        u.was = on, u.step = 1, u.at = t + 0.05;
+    } else if (u.step == 1) {
+        if (on != 0 && on == u.was) {
+            if (++u.tries < 20) return void(u.at = t + 0.05);
+            line("the game keeps the plate mount " + item_name(on));
+            plate_sides::no_holder(u.car);
+            u.busy = false;
+            return;
+        }
+        if (on == 0) car.put(0, u.item, u.car); // else it has got another one meanwhile
+        u.step = 2, u.at = t + 0.1, u.tries = 0;
+    } else {
+        const bool done = on != 0 && plate_sides::holder_done(u.car);
+        if (!done && ++u.tries < 20) {
+            if (on == 0 && u.tries % 5 == 0) car.put(0, u.item, u.car);
+            return void(u.at = t + 0.1);
+        }
+        line("the plate mount " + item_name(on) + (done ? " is on, as its plate" : " was not put on again by the game"));
+        u.busy = false;
     }
 }
 
@@ -792,13 +933,15 @@ struct Around final : text_keeper::Game {
     }
     bool sided(text_keeper::Id car, uint32_t plate, int side) override { return !plate_sides::works() || g->in_shop || plate_sides::is(handle(car), plate, side); }
     void turn(text_keeper::Id car, uint32_t plate, const std::string& text, int side) override { turn_to(now(), handle(car), plate, text, side); }
+    bool held(text_keeper::Id car, int on) override { return g->in_shop || is_holder(in_slot(handle(car), plate_sides::kHolderSlot)) == (on != 0); }
+    void hold(text_keeper::Id car, int on) override { turn_to_holder(now(), handle(car), on); }
     static bool peek(uint64_t at, void* to, size_t n) {
         SIZE_T got = 0;
         return at >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(at), to, n, &got) != 0 && got == n;
     }
 };
 void keep_texts(double t) {
-    if (g->keeper.empty() || g->page.open || g->fit != 0 || g->turn.plate != 0 || g->check_left > 0 || g->buyer.busy() || t < g->typing_until) return;
+    if (g->keeper.empty() || g->page.open || g->fit != 0 || g->turn.plate != 0 || g->holder.busy || g->check_left > 0 || g->buyer.busy() || t < g->typing_until) return;
     if (g->moved_at >= 0 && t > g->moved_at) {
         g->moved_at = -1;
         ShopCar car;
@@ -879,6 +1022,8 @@ void finish_fit(double t) {
     tell_mine();
     write_text(g->buy_text, ",\"fitted\":true");
     remember_side(item, g->buy_side);
+    remember_holder(item, g->buy_holder);
+    g->hold_at = t + 0.8;
     turn_to(t, g->vehicle, item, g->buy_text, g->buy_side);
     g->check_text = g->buy_text;
     g->check_at = t + 0.5;
@@ -948,8 +1093,11 @@ void write_plate(double t) {
     const int chosen = std::exchange(g->apply_style, -1);
     const uint32_t style = g->counter.chosen_item(chosen);
     const int side = std::exchange(g->apply_side, -1);
+    int holder = std::exchange(g->apply_holder, -1);
+    if (holder < 0 && g->shop_holder) holder = is_holder(in_slot(g->vehicle, plate_sides::kHolderSlot)); // you save what you see
     if (g->buyer.busy() || g->fit != 0) return;
-    g->buy_side = side;
+    const uint32_t mount = in_slot(g->vehicle, plate_sides::kHolderSlot);
+    g->buy_side = side, g->buy_holder = holder, g->buy_had = mount;
     const bool yours = style == 0 || chosen == g->counter.find(g->mine);
     ShopCar car;
     const uint32_t extra = style == 0 ? 0 : g->counter.extra_item(chosen, car.bike(g->mine != 0 ? g->mine : car.current()));
@@ -961,9 +1109,14 @@ void write_plate(double t) {
     const bool again = !sided(want, side);
     if (extra == 0 && side >= 0) set_side(want, side);
     // A plate of the shop is put on again by the shop, on the way that buys one. It costs nothing.
-    if (yours && (extra != 0 || !again || g->counter.neighbour(have) == 0)) {
+    // The mount is bought with the plate, or the shop puts the old one back.
+    const bool refit = holder >= 0 && style != 0 && (g->shop_holder || is_holder(mount) != (holder != 0));
+    g->buy_own = yours;
+    if (yours && (extra != 0 || ((!again || g->counter.neighbour(have) == 0) && !refit))) {
         write_text(text, "");
         if (side >= 0) remember_side(have, side);
+        remember_holder(have, holder);
+        g->hold_at = t + 0.8;
         if (extra != 0) turn_to(t, g->vehicle, have, text, side);
         return;
     }
@@ -973,6 +1126,7 @@ void write_plate(double t) {
     g->status_tries = 0;
     if (!g->buyer.following()) g->press.stop(); // else a press on its way gets to its end
     g->buyer.begin(t, want, kApplied, g->worn, g->steady_since);
+    g->buyer.mount(holder);
     if (again && same_plate(g->worn, want)) g->buyer.again(t, g->counter.neighbour(want));
     g->heard = 0;
     send("dmvi:buying", "{\"i\":" + std::to_string(chosen) + "}");
@@ -1062,7 +1216,9 @@ void run_buyer(double t) {
     if (++g->heard < 4) return; // by then the script leaves the game's controls on
     if (g->worn != before) line("on the car: " + item_name(g->worn));
     const bool paid_before = g->buyer.paying();
-    const auto end = g->buyer.tick(t, {g->worn, g->status, wallet::all(), std::exchange(g->cancel, false)});
+    static uint32_t mount = 0;
+    if (const uint32_t has = in_slot(g->vehicle, plate_sides::kHolderSlot); has != mount) mount = has, g->status_tries = 0;
+    const auto end = g->buyer.tick(t, {g->worn, g->status, wallet::all(), std::exchange(g->cancel, false), mount == 0 ? -1 : is_holder(mount)});
     if (g->buyer.paying() && !paid_before) g->hints.quiet(true);
     if (end == shop_buy::End::none) return;
     g->press.stop();
@@ -1077,13 +1233,26 @@ void run_buyer(double t) {
         const uint32_t on = worn_plate();
         remember_side(on, g->buy_side);
         if (!sided(on, g->buy_side)) line("the shop didn't put it on " + std::string(side_name(g->buy_side)) + " (" + plate_sides::seen(g->vehicle) + ")");
-        write_text(g->buy_text, ",\"bought\":true,\"paid\":" + std::to_string(g->buyer.paid()));
+        g->shop_holder = false;
+        write_text(g->buy_text, ",\"bought\":true,\"paid\":" + std::to_string(g->buyer.paid()) +
+                                    (g->buy_own && g->buy_holder >= 0 ? ",\"mount\":" + std::to_string(g->buy_holder) : ""));
+        remember_holder(on, g->buy_holder, g->buy_had);
+        g->hold_at = t + 2;
         g->check_text = g->buy_text;
         g->check_at = t + 0.5;
         g->check_left = 4;
         g->after_until = t + 1.5;
         g->bought_money = wallet::all();
         g->tidy_at = t + 2;
+    } else if (g->buy_own && end != shop_buy::End::cancelled) {
+        // It is your plate already. So it is done without the shop, as with a plate it doesn't sell.
+        g->lost = true;
+        const uint32_t on = worn_plate();
+        write_text(g->buy_text, "");
+        if (g->buy_side >= 0) remember_side(on, g->buy_side);
+        remember_holder(on, g->buy_holder, g->buy_had);
+        g->shop_holder = false;
+        g->hold_at = t + 0.8;
     } else {
         g->lost = true; // no second try on its own
         send("dmvi:result", std::string("{\"ok\":false,\"why\":\"") + shop_buy::word(end) + "\"}");
@@ -1119,9 +1288,13 @@ void hide_hints(double t) {
 // For the screen: whether there is a choice, and how it is now.
 std::string sides_now(ShopCar& car) {
     const uint32_t plate = g->mine != 0 ? g->mine : car.current();
-    if (!plate_sides::works() || car.bike(plate)) return "";
+    const uint32_t has = in_slot(g->vehicle, plate_sides::kHolderSlot);
+    const int holder = g->keeper.holder_of(model_of(g->vehicle), plate);
+    line("the car's plate mount: " + item_name(has) + (holder < 0 ? "" : holder != 0 ? ", on by your choice" : ", off by your choice"));
+    const std::string mount = ",\"mount\":" + std::to_string(holder >= 0 && !g->shop_holder ? holder : is_holder(has) ? 1 : 0);
+    if (!plate_sides::works() || car.bike(plate)) return mount;
     const int side = g->keeper.side_of(model_of(g->vehicle), plate);
-    return ",\"sides\":true,\"side\":" + std::to_string(side >= 0 ? side : plate_sides::by_itself(plate));
+    return mount + ",\"sides\":true,\"side\":" + std::to_string(side >= 0 ? side : plate_sides::by_itself(plate));
 }
 
 void block_buttons(double t) {
@@ -1148,13 +1321,14 @@ void block_buttons(double t) {
             if (pad.ly < -tilt) b |= 2u;
             if (pad.lx < -tilt) b |= 4u;
             if (pad.lx > tilt) b |= 8u;
+            if (pad.rt > 120) b |= 0x10000u; // R2, which has no bit of its own
         }
         if (b != g->sent_buttons) {
             if (const uint32_t fresh = b & ~g->sent_buttons) {
-                constexpr const char* names[16] = {"up", "down", "left", "right", "menu", "view", "L3", "R3",
-                                                   "L1", "R1", "", "", "A/cross", "B/circle", "X/square", "Y/triangle"};
+                constexpr const char* names[17] = {"up", "down", "left", "right", "menu", "view", "L3", "R3",
+                                                   "L1", "R1", "", "", "A/cross", "B/circle", "X/square", "Y/triangle", "R2"};
                 std::string s = "you pressed:";
-                for (int i = 0; i < 16; ++i)
+                for (int i = 0; i < 17; ++i)
                     if (fresh & (1u << i)) s += std::string(" ") + names[i];
                 line(s);
             }
@@ -1209,6 +1383,7 @@ void VISE_CALL on_tick(void*, double) {
         { const Lap lap{"leading the shop"}; run_buyer(t); }
         { const Lap lap{"putting a plate on"}; finish_fit(t); }
         { const Lap lap{"turning a plate"}; turn_plate(t); }
+        { const Lap lap{"turning a holder"}; watch_holder(t), turn_holder(t); }
         { const Lap lap{"keeping a plate on"}; keep_plate(t); }
         { const Lap lap{"the plate after saving"}; check_text(t); }
         { const Lap lap{"the text once more"}; write_again(t); }
