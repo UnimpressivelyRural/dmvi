@@ -20,6 +20,10 @@ It stays in step with the shop's own plate mount option, whichever one you use. 
 * L3 and R3 look like the sticks they are. On an Xbox controller they say LS and RS.
 * 11 of the extra plates have better names, like San Andreas, Liberty City and North Yankton instead of Plain White, City Skyline and Desert Sunset. [All 11](https://github.com/UnimpressivelyRural/dmvi/blob/main/CHANGELOG.md).
 
+## Good to know
+
+Not every car or bumper suits a front plate. On some, like the '90 Elegy, it's tilted or looks out of place. If yours does, set the placement to back.
+
 ## Install
 
 Close the game, then put `dmvi.asi` in `plugins` and `dmvi.luau` in `scripts`. Updating? Replace **both** files. Your saved plates stay. You need [VISE](https://github.com/letilav0/VISE) and game build 1.0.2.1.

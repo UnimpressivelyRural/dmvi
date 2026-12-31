@@ -7,6 +7,7 @@
 * The setting and the shop's own plate mount option follow each other. On a shop plate, DMVI buys the change from the shop at its price. On extra plates it's free.
 * Shop plates on the front get a mount there too.
 * Plate placement and plate mount sit together on the right of the screen, and L3 and R3 are drawn as sticks (LS and RS on Xbox).
+* Good to know: not every car or bumper suits a front plate. On some, like the '90 Elegy, it's tilted or looks out of place. Set the placement to back there.
 * 11 of the extra plates have better names, after what is printed on them:
   * Leonida Citrus Fields is now Allied Crystal
   * Leonida Red is now We Bite Back

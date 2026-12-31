@@ -23,6 +23,8 @@ GOOD TO KNOW
   back with another text or plate. Two cars of one model with the same plate style can't be told apart.
 - Motorcycles and the "U.S. Government" plate only have a plate at the back.
 - A few cars have no place for a front plate. There it stays at the back.
+- Not every car or bumper suits a front plate. On some, like the '90 Elegy, it's tilted or looks
+  out of place. Set the placement to back there.
 - The seven Dealer plates show no text. The game leaves them blank.
 - Don't run it together with another mod that changes plates.
 

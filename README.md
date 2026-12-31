@@ -147,6 +147,8 @@ This is for single-player, offline play.
 * The "U.S. Government" plate stays at the back, because the game has no front version of it.
 * A few cars have no place for a front plate. On those, "both" is just the back.
 
+**Not every car or bumper suits a front plate.** The game decides where it sits, and most cars were never meant to have one. On some, like the '90 Elegy, it's tilted or looks out of place. If yours does, set the placement to back.
+
 ## Controls
 
 | | PlayStation | Xbox | Keyboard |
@@ -181,6 +183,7 @@ This is for single-player, offline play.
 | Letters are off-centre, or the big plate stays blank | Remove other plate mods. Check that the game is build 1.0.2.1. |
 | The game closes | [Report it](https://github.com/UnimpressivelyRural/dmvi/issues/new/choose) and add `dmvi-report.txt`. It keeps the last 5 sessions. |
 | An empty mount on the front | Update to 1.0.0-beta.4 or newer. Then change the plate placement and save, and change it back and save again. |
+| The front plate is tilted or looks out of place | Not every car or bumper suits one. Set the plate placement to back. |
 | The car says BOB RU | Go near it and wait a few seconds. DMVI only knows plates you saved with 1.0.0-beta.3 or newer. |
 
 ## Reporting a bug
