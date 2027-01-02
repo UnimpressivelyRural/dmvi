@@ -13,6 +13,9 @@ Drive a car you own into a mod shop, open Cosmetics > Plates and press Triangle,
   Front, back or both      R3, RS or Ctrl
   Plate mount on or off    R2, RT or F2
 
+English or German: with VISE 1.2.5 or newer DMVI follows VISE's language. To choose it yourself,
+change LANGUAGE at the top of dmvi.luau to "en" or "de".
+
 The 56 extra plates are free. Shop plates cost what the shop asks, and so does changing the
 mount on one.
 

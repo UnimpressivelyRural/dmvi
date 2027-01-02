@@ -164,6 +164,16 @@ This is for single-player, offline play.
 | Save or buy | Triangle | Y | Enter |
 | Back, or cancel | Circle | B | Esc |
 
+## Language
+
+DMVI speaks English and German. With VISE 1.2.5 or newer it uses the language VISE reports: the one set in VISE, otherwise the game's, otherwise the one of VISE's menu or Windows. With an older VISE, or any other language, it is in English.
+
+To choose it yourself, open `dmvi.luau` and change `"auto"` in `local LANGUAGE = "auto"` to `"en"` or `"de"`.
+
+The names of the plates stay in English, after what is printed on them. So does `dmvi-report.txt`.
+
+To add a language, copy the English words in `TEXT` in that same file and translate them. Anything left out is shown in English.
+
 ## Known limitations
 
 * Tested on few PCs, with Windows 11 and a 1920x1080 screen. Other screen shapes are untested. See [Compatibility](#compatibility) for runners, controllers and mods.

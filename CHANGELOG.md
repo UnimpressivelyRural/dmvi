@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* New: DMVI in German. With VISE 1.2.5 or newer it follows VISE's language, which is the game's unless you set another one. In any other language DMVI stays in English.
+* `LANGUAGE` at the top of `dmvi.luau` sets the language by hand.
+
 ## 1.0.0-beta.4
 
 * Fixed: after moving a plate from the front to the back, its empty mount could stay on the front of the car. Now the mount goes where the plate goes, with every shop and extra plate.

@@ -13,9 +13,11 @@ local MAX_LEN = 8
 local BUTTONS = "auto"
 -- The keyboard key that opens the plate text (shown when there is no controller)
 local EDIT_KEY = "T"
+-- The language: "auto", or one from TEXT below, such as "en" or "de"
+local LANGUAGE = "auto"
 
 -- The same number as in the plugin. When they differ, one of the two files is old.
-local PAIR = 13
+local PAIR = 14
 local pair = 0 -- what the plugin says; test 1 and 2 said nothing
 
 local page_open = false
@@ -30,6 +32,96 @@ local mine = 0 -- the style that is on the car for good, 0 when it isn't on the 
 type Buying = { text: string, style: number, t: number, sure: boolean, first: number?, down: boolean, side: number?, mount: boolean? }
 local buying: Buying? = nil
 local pad_buttons = 0 -- the controller while typing, as the plugin reads it
+
+-- Words ---------------------------------------------------------------------------
+-- Everything DMVI shows, by language. To add one, copy `en`, name it after VISE's code for it
+-- ("es", "pt-BR") and translate it. What it leaves out is shown in English. Capitals are drawn
+-- from DMVI's own picture of letters, so a new letter goes into make_assets.py and FONT first.
+-- The names of the plates stay as they are, after what is printed on them.
+local TEXT: { [string]: { [string]: string } } = {
+    en = {
+        -- the screen
+        title = "CUSTOM PLATE", space = "SPACE", done = "DONE",
+        back = "BACK", save = "SAVE", buy = "BUY", type = "TYPE", cancel = "CANCEL", category = "CATEGORY",
+        shop = "SHOP", extra = "EXTRA", count = "%d OF %d",
+        placement = "PLATE PLACEMENT", front = "FRONT", rear = "BACK", both = "BOTH",
+        mount = "PLATE MOUNT", on = "ON", off = "OFF", ctrl = "CTRL",
+        free = "FREE, NOT SOLD IN SHOPS", no_text = "SHOWS NO TEXT", no_picture = "NO PICTURE YET",
+        buying = "BUYING THIS PLATE FROM THE SHOP", price = "YOU PAY THE SHOP'S PRICE FOR IT",
+        -- the shop's page, in the kit's lettering
+        enter = "ENTER DMVI",
+        knows_all = "DMVI KNOWS ALL %d PLATES", knows = "DMVI KNOWS %d OF %d PLATES: %s",
+        got_it = "GOT THIS ONE", looking = "LOOKING...",
+        -- messages, in the kit's lettering too
+        empty = "Use letters, numbers or spaces.",
+        old_asi = "DMVI: dmvi.asi is an older version. Replace it and restart the game.",
+        old_luau = "DMVI: dmvi.luau is an older version. Replace it with the new one.",
+        stolen = "You can't change the plate on a stolen vehicle.",
+        cancelled = "Cancelled. Nothing was bought.",
+        not_found = "DMVI couldn't get to that plate in the shop. Nothing was bought.",
+        not_sold = "The shop didn't sell that plate. Do you have enough money?",
+        not_fitted = "The game didn't take that plate. Your old one is still on.",
+        no_controller = "DMVI couldn't use the shop's menu. Pick the plate there to buy it.",
+        refused = "The game didn't accept that plate.",
+        plate = "Plate", mount_on = "Plate mount on", mount_off = "Plate mount off",
+        bought = "%s bought for $%d", on_car = "%s is on your car",
+        set_to = "Plate set to %s", blank = "It shows no text.",
+    },
+    de = {
+        title = "WUNSCHKENNZEICHEN", space = "LEER", done = "FERTIG",
+        back = "ZURÜCK", save = "SPEICHERN", buy = "KAUFEN", type = "TIPPEN", cancel = "ABBRECHEN", category = "KATEGORIE",
+        shop = "SHOP", extra = "EXTRA", count = "%d VON %d",
+        placement = "KENNZEICHENPOSITION", front = "VORN", rear = "HINTEN", both = "BEIDES",
+        mount = "KENNZEICHENHALTER", on = "AN", off = "AUS", ctrl = "STRG",
+        free = "GRATIS, NICHT IM SHOP ERHÄLTLICH", no_text = "ZEIGT KEINEN TEXT", no_picture = "NOCH KEIN BILD",
+        buying = "KENNZEICHEN WIRD IM SHOP GEKAUFT", price = "DU ZAHLST DEN PREIS DES SHOPS",
+        -- the kit's own letters have ä, ö and ü, but no Ä, Ö, Ü or ß
+        enter = "ZU DMVI",
+        knows_all = "DMVI KENNT ALLE %d KENNZEICHEN", knows = "DMVI KENNT %d VON %d KENNZEICHEN: %s",
+        got_it = "DIESES IST DABEI", looking = "SUCHE...",
+        empty = "Gib Buchstaben, Ziffern oder Leerzeichen ein.",
+        old_asi = "DMVI: dmvi.asi ist veraltet. Ersetze die Datei und starte das Spiel neu.",
+        old_luau = "DMVI: dmvi.luau ist veraltet. Ersetze die Datei durch die neue.",
+        stolen = "Bei gestohlenen Fahrzeugen kannst du das Kennzeichen nicht ändern.",
+        cancelled = "Abgebrochen. Es wurde nichts gekauft.",
+        not_found = "DMVI hat dieses Kennzeichen im Shop nicht gefunden. Es wurde nichts gekauft.",
+        not_sold = "Der Shop hat dieses Kennzeichen nicht verkauft. Hast du genug Geld?",
+        not_fitted = "Das Spiel hat dieses Kennzeichen nicht übernommen. Dein altes ist noch dran.",
+        no_controller = "DMVI konnte das Shop-Menü nicht bedienen. Kauf das Kennzeichen direkt dort.",
+        refused = "Das Spiel hat dieses Kennzeichen nicht angenommen.",
+        plate = "Kennzeichen", mount_on = "Kennzeichenhalter an", mount_off = "Kennzeichenhalter aus",
+        bought = "%s: für %d $ gekauft", on_car = "%s ist am Fahrzeug",
+        set_to = "Aufschrift: %s", blank = "Es zeigt keinen Text.",
+        -- the categories, by the names the plugin gives them
+        SCHOOL = "SCHULE", WILDLIFE = "WILDTIERE", SPECIAL = "SPEZIAL",
+        TRAFFIC = "VERKEHR", OFFICIAL = "BEHÖRDEN", SERVICE = "EINSATZKRÄFTE", CAUSES = "ANLIEGEN", BRANDS = "MARKEN", DEALER = "HÄNDLER",
+    },
+}
+local language = "en"
+-- VISE 1.2.5 and newer know the language: the one set in VISE, else the game's, else the one of
+-- Windows. It can change after the start, so this looks again each time the page opens.
+local function pick_language()
+    local want: any = LANGUAGE
+    if want == "auto" then
+        local ok, code = pcall(function()
+            return (vise :: any).language()
+        end)
+        want = if ok then code else "en"
+    end
+    want = tostring(want)
+    local pick = if TEXT[want] ~= nil then want else string.match(want, "^%a+") or "en"
+    if TEXT[pick] == nil then
+        pick = "en"
+    end
+    if pick ~= language then
+        language = pick
+        vise.log("dmvi: language " .. pick .. " (wanted: " .. want .. ")")
+    end
+end
+local function tr(key: string, ...: any): string
+    local text = TEXT[language][key] or TEXT.en[key] or key
+    return if select("#", ...) > 0 then string.format(text, ...) else text
+end
 
 local function clean(text: string): string
     local out = string.gsub(string.upper(text), "[^A-Z0-9 ]", "")
@@ -279,8 +371,8 @@ local function plate_keys(kb: any)
         table.insert(kb.rows, row)
     end
     table.insert(kb.rows[3], { id = "delete", text = "", u = 1, u0 = 9 })
-    table.insert(kb.rows[4], { id = "space", text = "SPACE", u = 1.5, u0 = 7 })
-    table.insert(kb.rows[4], { id = "done", text = "DONE", u = 1.5, u0 = 8.5 })
+    table.insert(kb.rows[4], { id = "space", text = tr("space"), u = 1.5, u0 = 7 })
+    table.insert(kb.rows[4], { id = "done", text = tr("done"), u = 1.5, u0 = 8.5 })
     kb.type = function(self: any, text: string)
         for ch in string.gmatch(string.upper(text), ".") do
             if #self.value < self.max and string.match(ch, "[A-Z0-9 ]") then
@@ -381,7 +473,8 @@ local FONT: { [number]: Glyphs } = {
         ["?"] = { 158, 76, 23, 47, -1, -46, 21.44 }, ["("] = { 183, 74, 18, 59, -1, -48, 16.45 },
         [")"] = { 203, 74, 18, 59, -1, -48, 16.45 }, ["-"] = { 223, 99, 19, 24, -1, -23, 17.28 },
         [":"] = { 244, 88, 16, 35, -1, -34, 13.95 }, ["+"] = { 262, 94, 31, 29, -1, -28, 28.61 },
-        ["#"] = { 295, 77, 33, 46, -1, -45, 31.17 },
+        ["#"] = { 295, 77, 33, 46, -1, -45, 31.17 }, ["Ä"] = { 330, 65, 29, 58, -1, -57, 27.01 },
+        ["Ö"] = { 361, 65, 29, 59, -1, -57, 27.07 }, ["Ü"] = { 392, 65, 29, 59, -1, -57, 27.26 },
     } },
     [32] = { cap = 23, space = 6.1, glyphs = {
         ["A"] = { 1, 143, 16, 25, -1, -24, 13.50 }, ["B"] = { 19, 143, 15, 25, -1, -24, 13.12 },
@@ -408,9 +501,11 @@ local FONT: { [number]: Glyphs } = {
         ["?"] = { 676, 143, 13, 25, -1, -24, 10.72 }, ["("] = { 691, 142, 10, 31, -1, -25, 8.22 },
         [")"] = { 703, 142, 10, 31, -1, -25, 8.22 }, ["-"] = { 715, 154, 11, 14, -1, -13, 8.64 },
         [":"] = { 728, 149, 9, 19, -1, -18, 6.97 }, ["+"] = { 739, 152, 16, 16, -1, -15, 14.30 },
-        ["#"] = { 757, 143, 18, 25, -1, -24, 15.58 },
+        ["#"] = { 757, 143, 18, 25, -1, -24, 15.58 }, ["Ä"] = { 777, 136, 16, 32, -1, -31, 13.50 },
+        ["Ö"] = { 795, 136, 16, 32, -1, -31, 13.54 }, ["Ü"] = { 813, 136, 16, 32, -1, -31, 13.63 },
     } },
 }
+local LETTER = "[%z\1-\127\194-\244][\128-\191]*" -- one in UTF-8, where Ä is two bytes
 -- Text with its capitals `cap` high from `top` down. Gives how wide it is.
 local function words(text: string, x: number, top: number, cap: number, color: any, align: string?, measure: boolean?, apart: number?): number
     local D = UI.draw
@@ -425,7 +520,7 @@ local function words(text: string, x: number, top: number, cap: number, color: a
     local set = FONT[if cap * (D.state.screen_h or 1080) / D.height() > 25 then 64 else 32]
     local k = cap / set.cap
     local wide = 0
-    for ch in string.gmatch(text, ".") do
+    for ch in string.gmatch(text, LETTER) do
         local g = set.glyphs[ch]
         wide += (if g ~= nil then g[7] else set.space) * k + gap
     end
@@ -433,7 +528,7 @@ local function words(text: string, x: number, top: number, cap: number, color: a
         return wide
     end
     local pen = if align == "center" then x - wide / 2 elseif align == "right" then x - wide else x
-    for ch in string.gmatch(text, ".") do
+    for ch in string.gmatch(text, LETTER) do
         local g = set.glyphs[ch]
         if g ~= nil then
             D.image(font, pen + g[5] * k, top + cap + g[6] * k, g[3] * k, g[4] * k, color,
@@ -575,9 +670,9 @@ local function button(name: string, key: string, x: number, cy: number): number
 end
 local function draw_hints(style: number)
     local x = hints_at.right
-    local list = { { "BACK", "btn_b", "ESC" }, { if style >= 1 and style ~= mine and not (styles[style] ~= nil and styles[style].extra) then "BUY" else "SAVE", "btn_y", "ENTER" }, { "TYPE", "btn_a", "" } }
+    local list = { { tr("back"), "btn_b", "ESC" }, { if style >= 1 and style ~= mine and not (styles[style] ~= nil and styles[style].extra) then tr("buy") else tr("save"), "btn_y", "ENTER" }, { tr("type"), "btn_a", "" } }
     if buying ~= nil then
-        list = { { "CANCEL", "btn_b", "ESC" } }
+        list = { { tr("cancel"), "btn_b", "ESC" } }
     end
     for _, h in ipairs(list) do
         if shown == "keyboard" and h[3] == "" then
@@ -597,7 +692,7 @@ local function draw_category_hint()
             words(name, x + 21, hints_at.middle - 7, 14, INKY, "center")
             x += 50
         end
-        words("CATEGORY", x + 1, hints_at.middle - 10, 20.6, PURE)
+        words(tr("category"), x + 1, hints_at.middle - 10, 20.6, PURE)
     end
 end
 
@@ -636,7 +731,7 @@ local function draw_sets(self: any)
         local lo, hi = set_ends(extra)
         local on = in_extras(self) == extra
         local count = tostring(hi - lo + 1)
-        local w = words(if extra then "EXTRA" else "SHOP", x, y, 20.6, if on then PURE else GREY) + 8
+        local w = words(tr(if extra then "extra" else "shop"), x, y, 20.6, if on then PURE else GREY) + 8
         -- how many there are, in a badge, so it doesn't read as part of the name
         local badge = words(count, 0, 0, 13, PURE, nil, true) + 14
         D.round_rect(x + w, y - 1, badge, 23, 7, if on then ORANGE else BOX)
@@ -676,16 +771,16 @@ local function draw_sides(self: any)
         return
     end
     local side = side_of(self)
-    draw_setting(480, if shown == "keyboard" then "CTRL" elseif sony then "R3" else "RS", true, "PLATE PLACEMENT",
-        { { text = "FRONT", on = side == FRONT }, { text = "BACK", on = side == BACK }, { text = "BOTH", on = side == BOTH } })
+    draw_setting(480, if shown == "keyboard" then tr("ctrl") elseif sony then "R3" else "RS", true, tr("placement"),
+        { { text = tr("front"), on = side == FRONT }, { text = tr("rear"), on = side == BACK }, { text = tr("both"), on = side == BOTH } })
 end
 
 -- And the frame around it, at both ends alike. As far under the row's arrow as the
 -- placement is over it, or in the placement's place.
 local function draw_mount(self: any)
     local on = mount_of(self)
-    draw_setting(if sides then 612 else 480, if shown == "keyboard" then "F2" elseif sony then "R2" else "RT", false, "PLATE MOUNT",
-        { { text = "ON", on = on }, { text = "OFF", on = not on } })
+    draw_setting(if sides then 612 else 480, if shown == "keyboard" then "F2" elseif sony then "R2" else "RT", false, tr("mount"),
+        { { text = tr("on"), on = on }, { text = tr("off"), on = not on } })
 end
 
 local function draw_styles(self: any)
@@ -739,20 +834,20 @@ local function draw_styles(self: any)
         while styles[group_first + count] ~= nil and styles[group_first + count].group == style.group do
             count += 1
         end
-        local w = words(style.group .. " /", 60, 550, 20.6, GREY)
-        words(" " .. (i - group_first + 1) .. " OF " .. count, 60 + w, 550, 20.6, GREY)
+        local w = words(string.gsub(style.group, "^%a+", tr) .. " /", 60, 550, 20.6, GREY)
+        words(" " .. tr("count", i - group_first + 1, count), 60 + w, 550, 20.6, GREY)
         local name = string.upper(style.name)
         local wide = words(name, 0, 0, 26, PURE, nil, true)
         words(name, 60, 584, 26 * math.min(1, 290 / wide), PURE)
         local notes = {}
         if style.extra then
-            table.insert(notes, "FREE, NOT SOLD IN SHOPS")
+            table.insert(notes, tr("free"))
         end
         if style.blank then
-            table.insert(notes, "SHOWS NO TEXT")
+            table.insert(notes, tr("no_text"))
         end
         if small[i] == nil and (look.i ~= i or look.plate == nil) then
-            table.insert(notes, "NO PICTURE YET")
+            table.insert(notes, tr("no_picture"))
         end
         for n, note in ipairs(notes) do
             words(note, 60, 622 + (n - 1) * 22, 14, GREY)
@@ -777,7 +872,7 @@ local function draw_screen(self: any)
     D.rect(0, 0, W, H, NIGHT)
     D.rect(0, 0, W, 5, ORANGE)
     words("DMVI /", 60, 48, 20.6, GREY, nil, false, 1)
-    words("CUSTOM PLATE", 60, 91, 40, PURE, nil, false, 0.5)
+    words(tr("title"), 60, 91, 40, PURE, nil, false, 0.5)
 
     D.shadow(PLATE.x + 6, PLATE.y + 20, PLATE.w - 12, PLATE.h - 12, 26, { 0, 0, 0, 0.6 })
     draw_plate(self.style, text, PLATE.x, PLATE.y, PLATE.w, PLATE.h, ages, #text < self.max and self.t % 1 < 0.6)
@@ -800,8 +895,8 @@ local function draw_screen(self: any)
         draw_category_hint()
         draw_hints(self.style)
     elseif buying.sure and buying.t > 0.3 then -- mostly it is done before that
-        words("BUYING THIS PLATE FROM THE SHOP", W / 2, KEYS.y + 74, 40, PURE, "center", false, 0.5)
-        words("YOU PAY THE SHOP'S PRICE FOR IT", W / 2, KEYS.y + 134, 20.6, GREY, "center")
+        words(tr("buying"), W / 2, KEYS.y + 74, 40, PURE, "center", false, 0.5)
+        words(tr("price"), W / 2, KEYS.y + 134, 20.6, GREY, "center")
         local at = (buying.t * 0.8) % 1 -- on its way, however long that takes
         D.rect(ROW.x, KEYS.y + 192, ROW.w, 5, BLUE)
         local a, b = math.max(at * 1.25 - 0.25, 0), math.min(at * 1.25, 1)
@@ -883,7 +978,7 @@ local function open_keyboard(value: string, style: number)
         on_done = function(typed: string)
             local text = clean(typed)
             if text == "" then
-                say("Use letters, numbers or spaces.")
+                say(tr("empty"))
                 return
             end
             local kb = keyboard
@@ -928,6 +1023,7 @@ end
 
 vise.events.on("dmvi:page", function(p: any)
     page_open = type(p) == "table" and p.open == true
+    pick_language()
     pair = if type(p) == "table" then tonumber(p.pair) or 0 else 0
     if type(p) == "table" and type(p.pad) == "string" then
         plugged = p.pad
@@ -938,13 +1034,12 @@ vise.events.on("dmvi:open", function(p: any)
     if type(p) ~= "table" then
         return
     end
+    pick_language()
     if pair ~= PAIR then
         vise.log("dmvi: dmvi.asi and dmvi.luau are from different versions (" .. pair .. " and " .. PAIR .. ")")
-        say(if pair < PAIR
-            then "DMVI: dmvi.asi is an older version. Replace it and restart the game."
-            else "DMVI: dmvi.luau is an older version. Replace it with the new one.", 8)
+        say(tr(if pair < PAIR then "old_asi" else "old_luau"), 8)
     elseif p.stolen == true then
-        say("You can't change the plate on a stolen vehicle.")
+        say(tr("stolen"))
     elseif not UI.busy() and buying == nil then
         want_open = clean(tostring(p.text or ""))
         hints_at = CORNER
@@ -976,11 +1071,8 @@ vise.events.on("dmvi:buying", function(_: any)
     end
 end)
 local WHY: { [string]: string } = {
-    ["cancelled"] = "Cancelled. Nothing was bought.",
-    ["not found"] = "DMVI couldn't get to that plate in the shop. Nothing was bought.",
-    ["not sold"] = "The shop didn't sell that plate. Do you have enough money?",
-    ["not fitted"] = "The game didn't take that plate. Your old one is still on.",
-    ["no controller"] = "DMVI couldn't use the shop's menu. Pick the plate there to buy it.",
+    ["cancelled"] = "cancelled", ["not found"] = "not_found", ["not sold"] = "not_sold",
+    ["not fitted"] = "not_fitted", ["no controller"] = "no_controller",
 }
 vise.events.on("dmvi:result", function(p: any)
     if type(p) ~= "table" then
@@ -989,20 +1081,20 @@ vise.events.on("dmvi:result", function(p: any)
     local bought = buying
     buying = nil
     if p.ok ~= true then
-        say(WHY[tostring(p.why)] or "The game didn't accept that plate.", 6)
+        say(tr(WHY[tostring(p.why)] or "refused"), 6)
     elseif p.bought == true then
-        local name = if bought ~= nil and styles[bought.style] ~= nil then styles[bought.style].name else "Plate"
+        local name = if bought ~= nil and styles[bought.style] ~= nil then styles[bought.style].name else tr("plate")
         local paid = tonumber(p.paid) or 0
         if p.mount ~= nil then -- your own plate, with another mount
-            name = "Plate mount " .. (if tonumber(p.mount) == 1 then "on" else "off")
+            name = tr(if tonumber(p.mount) == 1 then "mount_on" else "mount_off")
         end
-        say(name .. (if paid > 0 then " bought for $" .. string.format("%d", paid) elseif p.mount ~= nil then "" else " is on your car") .. ". Plate set to " .. tostring(p.text), 5)
+        say((if paid > 0 then tr("bought", name, paid) elseif p.mount ~= nil then name else tr("on_car", name)) .. ". " .. tr("set_to", tostring(p.text)), 5)
     elseif p.fitted == true then
         local style = if bought ~= nil then styles[bought.style] else nil
-        say((if style ~= nil then style.name else "Plate") .. " is on your car. " ..
-            (if style ~= nil and style.blank then "It shows no text." else "Plate set to " .. tostring(p.text)), 5)
+        say(tr("on_car", if style ~= nil then style.name else tr("plate")) .. ". " ..
+            (if style ~= nil and style.blank then tr("blank") else tr("set_to", tostring(p.text))), 5)
     else
-        say("Plate set to " .. tostring(p.text))
+        say(tr("set_to", tostring(p.text)))
     end
 end)
 UI.hud(function(dt: number)
@@ -1240,9 +1332,9 @@ local function edit_hint()
     end
     local right, top = x - HINT.gap, HINT.middle - HINT.cap / 2
     for _, d in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
-        Draw.text("ENTER DMVI", right + d[1], top + d[2], { size = size, face = "condensed", color = EDGE, align = "right", capline = true })
+        Draw.text(tr("enter"), right + d[1], top + d[2], { size = size, face = "condensed", color = EDGE, align = "right", capline = true })
     end
-    Draw.text("ENTER DMVI", right, top, { size = size, face = "condensed", align = "right", capline = true })
+    Draw.text(tr("enter"), right, top, { size = size, face = "condensed", align = "right", capline = true })
 end
 -- The page slides in after the game first asks for its plates, so the hint waits a moment
 -- and then fades in.
@@ -1284,8 +1376,8 @@ end
 
 UI.hud(function()
     if message == nil and page_open and learned.began and not UI.busy() and buying == nil then
-        local text = if learned.n >= learned.all then "DMVI KNOWS ALL " .. learned.all .. " PLATES"
-            else "DMVI KNOWS " .. learned.n .. " OF " .. learned.all .. " PLATES: " .. (if learned.here then "GOT THIS ONE" else "LOOKING...")
+        local text = if learned.n >= learned.all then tr("knows_all", learned.all)
+            else tr("knows", learned.n, learned.all, tr(if learned.here then "got_it" else "looking"))
         local w = UI.draw.measure(text, 26, "condensed")
         UI.draw.round_rect(UI.width() / 2 - w / 2 - 20, 50, w + 40, 48, 8, { 20, 20, 28, 0.85 })
         UI.draw.text(text, UI.width() / 2, 60, { size = 26, face = "condensed", align = "center" })
