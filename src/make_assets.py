@@ -18,7 +18,7 @@ with open(out / 'style_names.inc', 'w') as f:
     for h, n in rows: f.write('"%s%s\\n"\n' % (h, n))
 print(len(rows), 'names')
 t = TTFont(font); t.flavor = None; b = io.BytesIO(); t.save(b)
-CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/.,'&!?()-:+#"
+CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/.,'&!?()-:+#ÄÖÜ"
 W, H = 1024, 256
 im = Image.new('L', (W, H), 0); d = ImageDraw.Draw(im); g = []
 x = y = 0

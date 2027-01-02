@@ -379,7 +379,7 @@ const char* pad_name() {
 // Goes up when the plugin and the script change what they tell each other. The script has
 // the same number, and says so when they differ: a changed script is read while the game
 // runs, a plugin only when it starts.
-constexpr int kPair = 13;
+constexpr int kPair = 14;
 void send_page() {
     send("dmvi:page", std::string("{\"open\":") + (g->page.open ? "true" : "false") + ",\"pad\":\"" + pad_name() + "\",\"pair\":" + std::to_string(kPair) + "}");
 }
